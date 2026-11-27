@@ -30,6 +30,17 @@ namespace DuplicateHunter.Services
         /// <summary>A name this close still counts as the same track when the lengths agree as well.</summary>
         private const double ConfirmedNameFloor = 0.60;
 
+        /// <summary>With the play time confirmed, a name this close is enough to call it the same recording.</summary>
+        private const double RelaxedNameFloor = 0.75;
+
+        /// <summary>A newcomer may sit this far below the threshold from the older copies and still join them.</summary>
+        private const double MemberSlack = 0.05;
+
+        /// <summary>No name-based group grows past this; a larger one is a sign the names are too generic.</summary>
+        private const int SimilarGroupLimit = 40;
+
+        private const int MaxCandidateClusters = 400;
+
         private const int TokenPostingLimit = 3000;
 
         private const int MaxCandidatesPerFile = 300;
@@ -383,6 +394,12 @@ namespace DuplicateHunter.Services
         }
 
         // ── pass 2: same name, same length ────────────────────────────────────
+        /// <summary>
+        /// Groups by name without letting the groups chain into one another. A file joins a cluster only when it
+        /// looks like the copy that started the cluster *and* like every copy already inside it; linking on the
+        /// single best neighbour instead would let A~B and B~C drag C into A's group, which is how a whole music
+        /// library ends up as one "duplicate" group.
+        /// </summary>
         private void FindSimilarNameGroups(
             List<ScannedFile> files,
             MatchOptions options,
@@ -413,28 +430,13 @@ namespace DuplicateHunter.Services
                 tokens[index] = NameMatcher.Tokenize(normalized[index]).ToArray();
             }
 
-            Dictionary<string, List<int>> postings = new Dictionary<string, List<int>>(StringComparer.Ordinal);
-            for (int index = 0; index < count; index++)
-            {
-                foreach (string token in tokens[index])
-                {
-                    if (!postings.TryGetValue(token, out List<int>? list))
-                    {
-                        list = new List<int>();
-                        postings[token] = list;
-                    }
-                    if (list.Count < TokenPostingLimit)
-                    {
-                        list.Add(index);
-                    }
-                }
-            }
-
             double threshold = options.NameSimilarityFraction;
-            UnionFind union = new UnionFind(count);
-            List<PairMatch> matches = new List<PairMatch>();
-            HashSet<string> seenPairs = new HashSet<string>(StringComparer.Ordinal);
-            HashSet<int> candidateScratch = new HashSet<int>();
+            // a newcomer has to be nearly as close to the older copies as to the one that started the cluster
+            double memberFloor = Math.Max(ConfirmedNameFloor, threshold - MemberSlack);
+
+            Dictionary<string, List<int>> postings = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+            List<NameCluster> clusters = new List<NameCluster>();
+            HashSet<int> nearby = new HashSet<int>();
 
             for (int index = 0; index < count; index++)
             {
@@ -451,132 +453,158 @@ namespace DuplicateHunter.Services
                     });
                 }
 
-                candidateScratch.Clear();
+                ScannedFile file = candidates[index];
+                bool fileIsMusic = file.IsMusic;
+                bool fileDurationKnown = false;
+                double fileSeconds = 0.0;
+                if (fileIsMusic)
+                {
+                    file.EnsureMedia();
+                    if (file.Duration != null)
+                    {
+                        fileSeconds = file.Duration.Value.TotalSeconds;
+                        fileDurationKnown = true;
+                    }
+                }
+
+                nearby.Clear();
                 foreach (string token in tokens[index])
                 {
                     if (!postings.TryGetValue(token, out List<int>? list))
                     {
                         continue;
                     }
-                    foreach (int other in list)
+                    foreach (int clusterIndex in list)
                     {
-                        if (other > index)
+                        if (clusters[clusterIndex].Members.Count < SimilarGroupLimit)
                         {
-                            candidateScratch.Add(other);
+                            nearby.Add(clusterIndex);
                         }
                     }
-                    if (candidateScratch.Count > MaxCandidatesPerFile)
+                    if (nearby.Count > MaxCandidateClusters)
                     {
                         break;
                     }
                 }
 
-                if (candidateScratch.Count == 0)
-                {
-                    continue;
-                }
+                NameCluster? bestCluster = null;
+                double bestSimilarity = 0.0;
+                bool bestConfirmed = false;
 
-                ScannedFile left = candidates[index];
-                foreach (int other in candidateScratch)
+                foreach (int clusterIndex in nearby)
                 {
-                    ScannedFile right = candidates[other];
-                    if (!options.AllowDifferentExtensions && !string.Equals(left.Extension, right.Extension, StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-
-                    double similarity = NameMatcher.SimilarityOfNormalized(normalized[index], normalized[other]);
+                    NameCluster cluster = clusters[clusterIndex];
+                    double similarity = NameMatcher.SimilarityOfNormalized(normalized[index], normalized[cluster.Representative]);
                     if (similarity < ConfirmedNameFloor)
                     {
                         continue;
                     }
 
-                    bool bothMusic = left.IsMusic && right.IsMusic;
-                    bool durationConfirmed = false;
-                    if (bothMusic)
+                    bool lengthConfirmed = false;
+                    if (fileIsMusic && fileDurationKnown && !cluster.AnyUnknownDuration)
                     {
-                        left.EnsureMedia();
-                        right.EnsureMedia();
-                        if (left.Duration != null && right.Duration != null)
+                        double tolerance = options.DurationToleranceFor(TimeSpan.FromSeconds(Math.Max(cluster.MaxSeconds, fileSeconds)));
+                        if (Math.Abs(fileSeconds - cluster.MinSeconds) > tolerance
+                            || Math.Abs(fileSeconds - cluster.MaxSeconds) > tolerance)
                         {
-                            if (!DurationsAgree(left, right, options))
-                            {
-                                // same title, different length: a live take or a different song
-                                continue;
-                            }
-                            durationConfirmed = true;
+                            // the play time says these are different recordings, whatever the names look like
+                            continue;
+                        }
+                        lengthConfirmed = true;
+                    }
+
+                    if (!(similarity >= threshold || (lengthConfirmed && similarity >= RelaxedNameFloor)))
+                    {
+                        continue;
+                    }
+
+                    bool looksLikeEveryMember = true;
+                    foreach (int member in cluster.Members)
+                    {
+                        if (NameMatcher.SimilarityOfNormalized(normalized[index], normalized[member]) < memberFloor)
+                        {
+                            looksLikeEveryMember = false;
+                            break;
                         }
                     }
-
-                    bool accepted = similarity >= threshold;
-                    if (!accepted && durationConfirmed && similarity >= ConfirmedNameFloor)
-                    {
-                        // the length says these are the same recording even when the names drifted
-                        accepted = true;
-                    }
-                    if (!accepted)
+                    if (!looksLikeEveryMember)
                     {
                         continue;
                     }
 
-                    string pairKey = index.ToString() + "|" + other.ToString();
-                    if (!seenPairs.Add(pairKey))
+                    if (bestCluster == null || similarity > bestSimilarity)
                     {
-                        continue;
+                        bestCluster = cluster;
+                        bestSimilarity = similarity;
+                        bestConfirmed = lengthConfirmed;
                     }
+                }
 
-                    union.Union(index, other);
-                    matches.Add(new PairMatch(index, other, similarity, durationConfirmed));
+                if (bestCluster == null)
+                {
+                    NameCluster fresh = new NameCluster(index);
+                    if (fileDurationKnown)
+                    {
+                        fresh.MinSeconds = fileSeconds;
+                        fresh.MaxSeconds = fileSeconds;
+                    }
+                    else
+                    {
+                        fresh.AnyUnknownDuration = true;
+                    }
+                    clusters.Add(fresh);
+
+                    // only the cluster's first file is indexed: that is the copy a newcomer is measured against
+                    foreach (string token in tokens[index])
+                    {
+                        if (!postings.TryGetValue(token, out List<int>? list))
+                        {
+                            list = new List<int>();
+                            postings[token] = list;
+                        }
+                        if (list.Count < TokenPostingLimit)
+                        {
+                            list.Add(clusters.Count - 1);
+                        }
+                    }
+                    continue;
+                }
+
+                bestCluster.Members.Add(index);
+                if (fileDurationKnown)
+                {
+                    bestCluster.MinSeconds = Math.Min(bestCluster.MinSeconds, fileSeconds);
+                    bestCluster.MaxSeconds = Math.Max(bestCluster.MaxSeconds, fileSeconds);
+                }
+                else
+                {
+                    bestCluster.AnyUnknownDuration = true;
+                }
+                if (bestConfirmed)
+                {
+                    bestCluster.AnyDurationConfirmed = true;
+                }
+                if (bestSimilarity > bestCluster.BestSimilarity)
+                {
+                    bestCluster.BestSimilarity = bestSimilarity;
                 }
             }
 
-            Dictionary<int, List<int>> components = new Dictionary<int, List<int>>();
-            Dictionary<int, double> bestSimilarity = new Dictionary<int, double>();
-            Dictionary<int, bool> anyConfirmed = new Dictionary<int, bool>();
-            foreach (PairMatch match in matches)
+            foreach (NameCluster cluster in clusters)
             {
-                int root = union.Find(match.First);
-                if (!components.TryGetValue(root, out List<int>? members))
-                {
-                    members = new List<int>();
-                    components[root] = members;
-                    bestSimilarity[root] = 0.0;
-                    anyConfirmed[root] = false;
-                }
-                if (!members.Contains(match.First))
-                {
-                    members.Add(match.First);
-                }
-                if (!members.Contains(match.Second))
-                {
-                    members.Add(match.Second);
-                }
-                if (match.Similarity > bestSimilarity[root])
-                {
-                    bestSimilarity[root] = match.Similarity;
-                }
-                if (match.DurationConfirmed)
-                {
-                    anyConfirmed[root] = true;
-                }
-            }
-
-            foreach (KeyValuePair<int, List<int>> entry in components)
-            {
-                if (entry.Value.Count < 2)
+                if (cluster.Members.Count < 2)
                 {
                     continue;
                 }
 
-                entry.Value.Sort();
-                ScannedFile first = candidates[entry.Value[0]];
-                DuplicateGroup group = new DuplicateGroup(first.FileName, DuplicateGroupKind.SimilarName)
+                ScannedFile representative = candidates[cluster.Representative];
+                DuplicateGroup group = new DuplicateGroup(representative.FileName, DuplicateGroupKind.SimilarName)
                 {
-                    SimilarityPercent = bestSimilarity[entry.Key] * 100.0
+                    SimilarityPercent = cluster.BestSimilarity * 100.0
                 };
 
                 bool anyUnknownDuration = false;
-                foreach (int memberIndex in entry.Value)
+                foreach (int memberIndex in cluster.Members)
                 {
                     ScannedFile member = candidates[memberIndex];
                     group.Files.Add(member);
@@ -587,23 +615,20 @@ namespace DuplicateHunter.Services
                     }
                 }
 
-                if (anyConfirmed[entry.Key] && !anyUnknownDuration)
+                string note = "names " + ValueFormat.Percent(cluster.BestSimilarity) + " alike";
+                if (cluster.AnyDurationConfirmed)
                 {
-                    group.Note = "names " + ValueFormat.Percent(bestSimilarity[entry.Key]) + " alike, play time matches";
-                }
-                else if (anyConfirmed[entry.Key])
-                {
-                    group.Note = "names " + ValueFormat.Percent(bestSimilarity[entry.Key]) + " alike, play time matches where known";
+                    note += anyUnknownDuration ? ", play time matches where known" : ", play time matches";
                 }
                 else if (anyUnknownDuration)
                 {
-                    group.Note = "names " + ValueFormat.Percent(bestSimilarity[entry.Key]) + " alike, play time unknown";
+                    note += ", play time unknown";
                 }
-                else
+                if (cluster.Members.Count >= SimilarGroupLimit)
                 {
-                    group.Note = "names " + ValueFormat.Percent(bestSimilarity[entry.Key]) + " alike";
+                    note += ", capped at " + SimilarGroupLimit + " files";
                 }
-
+                group.Note = note;
                 result.Groups.Add(group);
             }
         }
@@ -617,24 +642,8 @@ namespace DuplicateHunter.Services
             }
             catch (ArgumentException)
             {
-                string name = file.FileName;
-                return name.ToLowerInvariant();
+                return file.FileName.ToLowerInvariant();
             }
-        }
-
-        private static bool DurationsAgree(ScannedFile left, ScannedFile right, MatchOptions options)
-        {
-            TimeSpan? leftDuration = left.Duration;
-            TimeSpan? rightDuration = right.Duration;
-            if (leftDuration == null || rightDuration == null)
-            {
-                return true;
-            }
-
-            TimeSpan longer = leftDuration.Value >= rightDuration.Value ? leftDuration.Value : rightDuration.Value;
-            double allowed = options.DurationToleranceFor(longer);
-            double difference = Math.Abs(leftDuration.Value.TotalSeconds - rightDuration.Value.TotalSeconds);
-            return difference <= allowed;
         }
 
         // ── hashing ───────────────────────────────────────────────────────────
@@ -698,78 +707,29 @@ namespace DuplicateHunter.Services
             public int Done;
         }
 
-        /// <summary>Which two files a name comparison accepted, and whether the play time backed it up.</summary>
-        private readonly struct PairMatch
+        /// <summary>One name-based group while it is being built: the copy it started from, and its members.</summary>
+        private sealed class NameCluster
         {
-            public PairMatch(int first, int second, double similarity, bool durationConfirmed)
+            public NameCluster(int representative)
             {
-                First = first;
-                Second = second;
-                Similarity = similarity;
-                DurationConfirmed = durationConfirmed;
+                Representative = representative;
+                Members.Add(representative);
             }
 
-            public int First { get; }
+            public int Representative { get; }
 
-            public int Second { get; }
+            public List<int> Members { get; } = new List<int>();
 
-            public double Similarity { get; }
+            public double MinSeconds { get; set; } = double.MaxValue;
 
-            public bool DurationConfirmed { get; }
+            public double MaxSeconds { get; set; } = double.MinValue;
+
+            public bool AnyUnknownDuration { get; set; }
+
+            public bool AnyDurationConfirmed { get; set; }
+
+            public double BestSimilarity { get; set; }
         }
 
-        /// <summary>Disjoint sets, so A-B and B-C end up as one group of three.</summary>
-        private sealed class UnionFind
-        {
-            private readonly int[] parents;
-
-            private readonly int[] ranks;
-
-            public UnionFind(int count)
-            {
-                parents = new int[count];
-                ranks = new int[count];
-                for (int index = 0; index < count; index++)
-                {
-                    parents[index] = index;
-                }
-            }
-
-            public int Find(int item)
-            {
-                int root = item;
-                while (parents[root] != root)
-                {
-                    root = parents[root];
-                }
-                while (parents[item] != root)
-                {
-                    int next = parents[item];
-                    parents[item] = root;
-                    item = next;
-                }
-                return root;
-            }
-
-            public void Union(int left, int right)
-            {
-                int leftRoot = Find(left);
-                int rightRoot = Find(right);
-                if (leftRoot == rightRoot)
-                {
-                    return;
-                }
-                if (ranks[leftRoot] < ranks[rightRoot])
-                {
-                    parents[leftRoot] = rightRoot;
-                    return;
-                }
-                parents[rightRoot] = leftRoot;
-                if (ranks[leftRoot] == ranks[rightRoot])
-                {
-                    ranks[leftRoot]++;
-                }
-            }
-        }
     }
 }

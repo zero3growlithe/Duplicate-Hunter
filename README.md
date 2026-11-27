@@ -17,7 +17,10 @@ file names, then the play time, and then hands the group to a ranking that prefe
    `ø`, `ß`), leading track numbers, punctuation and download noise in brackets (`(Official Video)`,
    `[128kbit_AAC]`) are all ignored first. For music the play time has to agree as well (a tolerance in
    seconds, or a percentage of the track, whichever is larger), so a live take is never thrown away because
-   it shares a title with the studio version.
+   it shares a title with the studio version. Two names that differ in their numbers are never the same file
+   (`Track 01` is not `Track 02`, `Movement 2` is not `Movement 3`), and a group never chains: a file joins
+   only when it looks like every copy already in the group, so A~B and B~C can no longer drag C into A's
+   group and turn a whole library into one "duplicate" set. No name-based group grows past 40 files.
 4. **Ranks every group**: which copy is kept is decided per group by the priorities (see below), never by a
    global threshold.
 

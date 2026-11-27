@@ -16,6 +16,12 @@ namespace DuplicateHunter.Services
         /// <summary>Two tokens this close are treated as the same word ("spirits" / "spirit").</summary>
         private const double TokenSimilarityFloor = 0.82;
 
+        /// <summary>
+        /// Names that carry different numbers are different tracks - "Track 01" is not "Track 02", and a
+        /// "Part 2" is not a "Part 3" - so their similarity is capped below any sane threshold.
+        /// </summary>
+        private const double NumberConflictCeiling = 0.79;
+
         /// <summary>Name similarity when only the token sets agree; the Levenshtein half covers typos.</summary>
         private const double TokenHalfWeight = 0.5;
 
@@ -173,7 +179,69 @@ namespace DuplicateHunter.Services
             {
                 combined = Math.Max(combined, 0.85);
             }
+
+            if (!NumbersAgree(left, right))
+            {
+                combined = Math.Min(combined, NumberConflictCeiling);
+            }
             return Math.Max(0.0, Math.Min(1.0, combined));
+        }
+
+        /// <summary>
+        /// True when both names carry the same numbers in the same order; "01" and "1" count as the same number,
+        /// so a padded track number does not split a group.
+        /// </summary>
+        public static bool NumbersAgree(string left, string right)
+        {
+            List<string> leftRuns = DigitRuns(left);
+            List<string> rightRuns = DigitRuns(right);
+            if (leftRuns.Count == 0 || rightRuns.Count == 0)
+            {
+                // only one side numbers itself; the ordinary similarity has to decide
+                return true;
+            }
+            if (leftRuns.Count != rightRuns.Count)
+            {
+                return false;
+            }
+            for (int index = 0; index < leftRuns.Count; index++)
+            {
+                if (!string.Equals(leftRuns[index], rightRuns[index], StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static List<string> DigitRuns(string text)
+        {
+            List<string> runs = new List<string>();
+            StringBuilder current = new StringBuilder();
+            foreach (char character in text)
+            {
+                if (char.IsDigit(character))
+                {
+                    current.Append(character);
+                    continue;
+                }
+                if (current.Length > 0)
+                {
+                    runs.Add(TrimZeros(current.ToString()));
+                    current.Clear();
+                }
+            }
+            if (current.Length > 0)
+            {
+                runs.Add(TrimZeros(current.ToString()));
+            }
+            return runs;
+        }
+
+        private static string TrimZeros(string digits)
+        {
+            string trimmed = digits.TrimStart('0');
+            return trimmed.Length == 0 ? "0" : trimmed;
         }
 
         /// <summary>Share of the longer token list that the shorter one accounts for.</summary>

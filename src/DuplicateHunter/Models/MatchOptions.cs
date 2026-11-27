@@ -108,6 +108,41 @@ namespace DuplicateHunter.Models
             return extension.Length > 0 && allowedExtensions.Contains(extension);
         }
 
+        /// <summary>Replaces anything a JSON writer (or a tired typist) could not use with a sane value.</summary>
+        public void Sanitize()
+        {
+            if (Roots == null)
+            {
+                Roots = new List<string>();
+            }
+            if (ExtensionFilter == null)
+            {
+                ExtensionFilter = string.Empty;
+            }
+            if (!IsFinite(NameSimilarityPercent))
+            {
+                NameSimilarityPercent = 85.0;
+            }
+            NameSimilarityPercent = Math.Max(0.0, Math.Min(100.0, NameSimilarityPercent));
+            if (!IsFinite(DurationToleranceSeconds) || DurationToleranceSeconds < 0.0)
+            {
+                DurationToleranceSeconds = 2.0;
+            }
+            if (!IsFinite(DurationTolerancePercent) || DurationTolerancePercent < 0.0)
+            {
+                DurationTolerancePercent = 1.0;
+            }
+            if (MinimumFileSizeBytes < 0)
+            {
+                MinimumFileSizeBytes = 0;
+            }
+        }
+
+        private static bool IsFinite(double value)
+        {
+            return !double.IsNaN(value) && !double.IsInfinity(value);
+        }
+
         public MatchOptions Copy()
         {
             return new MatchOptions

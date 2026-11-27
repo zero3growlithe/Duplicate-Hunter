@@ -115,6 +115,25 @@ namespace DuplicateHunter.Models
             return criterion == null ? 0.0 : Math.Max(0.0, criterion.Weight);
         }
 
+        /// <summary>Drops weights that would break the JSON writer or the ranking maths.</summary>
+        public void Sanitize()
+        {
+            if (Criteria == null || Criteria.Count == 0)
+            {
+                Criteria = CreateDefault();
+                return;
+            }
+
+            foreach (RankingCriterion criterion in Criteria)
+            {
+                if (double.IsNaN(criterion.Weight) || double.IsInfinity(criterion.Weight) || criterion.Weight < 0.0)
+                {
+                    criterion.Weight = 0.0;
+                }
+                criterion.Weight = Math.Min(10.0, criterion.Weight);
+            }
+        }
+
         /// <summary>Resets every weight to the shipped values but keeps the enabled flags.</summary>
         public void ResetWeights()
         {

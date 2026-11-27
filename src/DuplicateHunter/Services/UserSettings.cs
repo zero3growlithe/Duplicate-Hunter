@@ -34,9 +34,10 @@ namespace DuplicateHunter.Services
 
         public string LastExportFolder { get; set; } = string.Empty;
 
-        public double WindowLeft { get; set; } = double.NaN;
+        /// <summary>Null until the window has been moved and closed once - a NaN would break the JSON writer.</summary>
+        public double? WindowLeft { get; set; }
 
-        public double WindowTop { get; set; } = double.NaN;
+        public double? WindowTop { get; set; }
 
         public double WindowWidth { get; set; } = 1280;
 
@@ -91,11 +92,13 @@ namespace DuplicateHunter.Services
                 {
                     loaded.Ranking = new RankingPreferences();
                 }
-                if (loaded.WindowWidth < 700 || double.IsNaN(loaded.WindowWidth))
+                loaded.Matching.Sanitize();
+                loaded.Ranking.Sanitize();
+                if (double.IsNaN(loaded.WindowWidth) || double.IsInfinity(loaded.WindowWidth) || loaded.WindowWidth < 700)
                 {
                     loaded.WindowWidth = 1280;
                 }
-                if (loaded.WindowHeight < 500 || double.IsNaN(loaded.WindowHeight))
+                if (double.IsNaN(loaded.WindowHeight) || double.IsInfinity(loaded.WindowHeight) || loaded.WindowHeight < 500)
                 {
                     loaded.WindowHeight = 780;
                 }
@@ -138,6 +141,13 @@ namespace DuplicateHunter.Services
             {
             }
             catch (NotSupportedException)
+            {
+            }
+            catch (ArgumentException)
+            {
+                // a value the JSON writer refuses (infinity, NaN) must never take the window down
+            }
+            catch (JsonException)
             {
             }
         }

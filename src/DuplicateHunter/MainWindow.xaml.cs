@@ -28,20 +28,26 @@ namespace DuplicateHunter
         private void OnWindowLoaded(object sender, RoutedEventArgs e)
         {
             UserSettings settings = viewModel.Settings;
-            if (!double.IsNaN(settings.WindowWidth) && settings.WindowWidth >= MinWidth)
+            if (IsUsable(settings.WindowWidth) && settings.WindowWidth >= MinWidth)
             {
                 Width = settings.WindowWidth;
             }
-            if (!double.IsNaN(settings.WindowHeight) && settings.WindowHeight >= MinHeight)
+            if (IsUsable(settings.WindowHeight) && settings.WindowHeight >= MinHeight)
             {
                 Height = settings.WindowHeight;
             }
-            if (!double.IsNaN(settings.WindowLeft) && !double.IsNaN(settings.WindowTop))
+            if (settings.WindowLeft.HasValue && settings.WindowTop.HasValue
+                && IsUsable(settings.WindowLeft.Value) && IsUsable(settings.WindowTop.Value))
             {
-                Left = settings.WindowLeft;
-                Top = settings.WindowTop;
+                Left = settings.WindowLeft.Value;
+                Top = settings.WindowTop.Value;
                 EnsureOnScreen();
             }
+        }
+
+        private static bool IsUsable(double value)
+        {
+            return !double.IsNaN(value) && !double.IsInfinity(value);
         }
 
         private void EnsureOnScreen()
@@ -62,7 +68,7 @@ namespace DuplicateHunter
         private void OnWindowClosing(object sender, System.ComponentModel.CancelEventArgs e)
         {
             UserSettings settings = viewModel.Settings;
-            if (WindowState == WindowState.Normal)
+            if (WindowState == WindowState.Normal && IsUsable(Left) && IsUsable(Top) && IsUsable(Width) && IsUsable(Height))
             {
                 settings.WindowLeft = Left;
                 settings.WindowTop = Top;
@@ -127,6 +133,7 @@ namespace DuplicateHunter
             }
 
             viewModel.Settings.Matching = window.Result;
+            viewModel.Settings.Matching.Sanitize();
             viewModel.Settings.Save();
             if (viewModel.Groups.Count > 0)
             {
@@ -150,6 +157,7 @@ namespace DuplicateHunter
             }
 
             viewModel.Settings.Ranking = window.Result;
+            viewModel.Settings.Ranking.Sanitize();
             viewModel.ReRank();
         }
 

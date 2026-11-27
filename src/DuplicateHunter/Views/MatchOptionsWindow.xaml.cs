@@ -93,15 +93,7 @@ namespace DuplicateHunter.Views
             updated.AllowDifferentExtensions = DifferentExtensionsCheck.IsChecked == true;
             updated.UseFastHashFirst = FastHashCheck.IsChecked == true;
 
-            if (updated.DurationToleranceSeconds < 0.0)
-            {
-                updated.DurationToleranceSeconds = 0.0;
-            }
-            if (updated.DurationTolerancePercent < 0.0)
-            {
-                updated.DurationTolerancePercent = 0.0;
-            }
-
+            updated.Sanitize();
             Result = updated;
             DialogResult = true;
         }

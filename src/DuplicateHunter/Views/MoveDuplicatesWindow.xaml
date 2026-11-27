@@ -1,0 +1,48 @@
+<Window x:Class="DuplicateHunter.Views.MoveDuplicatesWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Move duplicates" Height="380" Width="700" MinHeight="340" MinWidth="600"
+        Background="{DynamicResource WindowBackground}"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock x:Name="CountText" Grid.Row="0" TextWrapping="Wrap" Margin="0,0,0,10" />
+
+        <TextBlock Grid.Row="1" Text="Move them to" Margin="0,0,0,2" />
+        <DockPanel Grid.Row="2" Margin="0,0,0,10">
+            <Button DockPanel.Dock="Right" Content="Browse..." Click="OnBrowseClick" Margin="6,0,0,0" MinWidth="90" />
+            <TextBox x:Name="TargetFolderBox" TextChanged="OnTargetChanged" />
+        </DockPanel>
+
+        <StackPanel Grid.Row="3" Margin="0,0,0,10">
+            <CheckBox x:Name="KeepStructureCheck" Content="Keep the original folder structure"
+                      Checked="OnStructureChanged" Unchecked="OnStructureChanged" Margin="0,0,0,4" />
+            <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="16,0,0,8"
+                       Text="On: the scanned folder and everything below it is rebuilt under the target, so nothing collides and you can see where each file came from. Off: every file lands directly in the target folder." />
+            <CheckBox x:Name="OverwriteCheck" Content="Replace files that already exist in the target folder"
+                      Margin="0,0,0,4" />
+            <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="16,0,0,0"
+                       Text="Off: a name that is already taken gets a number added, so nothing is lost." />
+        </StackPanel>
+
+        <Border Grid.Row="4" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1"
+                Background="{DynamicResource PanelBackground}" Padding="8">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <TextBlock x:Name="PreviewText" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimary}" />
+            </ScrollViewer>
+        </Border>
+
+        <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button Content="Cancel" Click="OnCancelClick" IsCancel="True" Margin="0,0,8,0" MinWidth="90" />
+            <Button Content="Move" Click="OnOkClick" IsDefault="True" MinWidth="90" />
+        </StackPanel>
+    </Grid>
+</Window>

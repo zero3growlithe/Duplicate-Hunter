@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <AssemblyName>DuplicateHunter</AssemblyName>
+    <RootNamespace>DuplicateHunter</RootNamespace>
+    <Nullable>enable</Nullable>
+    <LangVersion>12</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <Version>0.1.0</Version>
+    <AssemblyTitle>Duplicate Hunter</AssemblyTitle>
+    <Product>Duplicate Hunter</Product>
+    <Description>Find duplicate and near-duplicate files, keep the best copy, delete or move the rest.</Description>
+  </PropertyGroup>
+
+</Project>

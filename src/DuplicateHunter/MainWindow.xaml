@@ -1,0 +1,157 @@
+<Window x:Class="DuplicateHunter.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Duplicate Hunter" Height="780" Width="1320" MinHeight="560" MinWidth="960"
+        Background="{DynamicResource WindowBackground}"
+        Closing="OnWindowClosing"
+        Loaded="OnWindowLoaded">
+    <Grid Margin="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- ── Toolbar ──────────────────────────────────────────────────────── -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,8">
+            <TextBlock DockPanel.Dock="Left" Text="Duplicate Hunter" FontSize="16" FontWeight="Bold"
+                       VerticalAlignment="Center" Margin="0,0,16,0" />
+            <Button DockPanel.Dock="Left" Content="Scan" Click="OnScanClick"
+                    IsEnabled="{Binding IsIdle}" Margin="0,0,6,0" Padding="14,4"
+                    ToolTip="Look through the folders below with the current matching parameters." />
+            <Button DockPanel.Dock="Left" Content="Stop" Click="OnStopClick"
+                    IsEnabled="{Binding IsBusy}" Margin="0,0,16,0"
+                    ToolTip="Stop the scan and keep what has been found so far." />
+            <Button DockPanel.Dock="Left" Content="Matching..." Click="OnMatchingClick" Margin="0,0,6,0"
+                    ToolTip="Minimum size, name similarity, length tolerance, which kinds of files." />
+            <Button DockPanel.Dock="Left" Content="Priorities..." Click="OnPrioritiesClick" Margin="0,0,16,0"
+                    ToolTip="What makes a copy worth keeping: bitrate, size, dates." />
+
+            <Button DockPanel.Dock="Right" Content="Report..." Click="OnExportReportClick" Margin="6,0,0,0"
+                    IsEnabled="{Binding HasResults}" ToolTip="Write the whole scan out as readable text." />
+            <Button DockPanel.Dock="Right" Content="Kept paths..." Click="OnExportKeptClick"
+                    IsEnabled="{Binding HasResults}" ToolTip="Write one kept file path per line." />
+            <Button DockPanel.Dock="Right" Content="Delete all duplicates..." Click="OnDeleteAllClick" Margin="6,0"
+                    IsEnabled="{Binding HasResults}" ToolTip="Delete every duplicate in every group." />
+            <Button DockPanel.Dock="Right" Content="Move all duplicates..." Click="OnMoveAllClick" Margin="6,0"
+                    IsEnabled="{Binding HasResults}" ToolTip="Move every duplicate in every group to a folder." />
+        </DockPanel>
+
+        <!-- ── Folders ──────────────────────────────────────────────────────── -->
+        <GroupBox Grid.Row="1" Header="Folders to look in" Margin="0,0,0,8" Padding="6">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Margin="8,0,0,0" VerticalAlignment="Top">
+                    <Button Content="Add folder..." Click="OnAddFolderClick" Margin="0,0,0,4" MinWidth="110" />
+                    <Button Content="Remove" Click="OnRemoveFolderClick" MinWidth="110" />
+                </StackPanel>
+                <ListBox x:Name="RootsList" Height="78" ItemsSource="{Binding Roots}"
+                         ToolTip="Every folder in this list is scanned; the whole structure below it is included when the matching options allow it." />
+            </DockPanel>
+        </GroupBox>
+
+        <!-- ── Groups and copies ────────────────────────────────────────────── -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="520" MinWidth="320" />
+                <ColumnDefinition Width="6" />
+                <ColumnDefinition Width="*" MinWidth="340" />
+            </Grid.ColumnDefinitions>
+
+            <DockPanel Grid.Column="0">
+                <TextBlock DockPanel.Dock="Top" Text="Groups of copies" Style="{StaticResource PanelHeaderText}" Margin="0,0,0,4" />
+                <ListView x:Name="GroupsList" ItemsSource="{Binding Groups}" SelectedItem="{Binding SelectedGroup, Mode=TwoWay}"
+                          SelectionMode="Single">
+                    <ListView.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="Use the copy the priorities chose" Click="OnRestoreRankedClick" />
+                            <MenuItem Header="Move this group's duplicates..." Click="OnMoveGroupClick" />
+                            <MenuItem Header="Delete this group's duplicates..." Click="OnDeleteGroupClick" />
+                        </ContextMenu>
+                    </ListView.ContextMenu>
+                    <ListView.View>
+                        <GridView>
+                            <GridViewColumn Header="kept copy" Width="230" DisplayMemberBinding="{Binding TopNameText}" />
+                            <GridViewColumn Header="files" Width="50" DisplayMemberBinding="{Binding FileCount}" />
+                            <GridViewColumn Header="dupes" Width="55" DisplayMemberBinding="{Binding DuplicateCount}" />
+                            <GridViewColumn Header="reclaimable" Width="95" DisplayMemberBinding="{Binding DuplicateBytesText}" />
+                            <GridViewColumn Header="found by" Width="90" DisplayMemberBinding="{Binding KindText}" />
+                        </GridView>
+                    </ListView.View>
+                </ListView>
+            </DockPanel>
+
+            <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch" Background="Transparent" />
+
+            <Grid Grid.Column="2" Margin="6,0,0,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="110" />
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Text="{Binding GroupHeaderText}" TextWrapping="Wrap" Style="{StaticResource HintText}" Margin="0,0,0,4" />
+
+                <ListView x:Name="FilesList" Grid.Row="1" ItemsSource="{Binding SelectedFiles}"
+                          SelectedItem="{Binding SelectedFile, Mode=TwoWay}" SelectionMode="Single"
+                          MouseDoubleClick="OnFileDoubleClick">
+                    <ListView.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="Keep this copy" Click="OnKeepSelectedClick" />
+                            <MenuItem Header="Open the containing folder" Click="OnOpenFolderClick" />
+                            <MenuItem Header="Copy the full path" Click="OnCopyPathClick" />
+                        </ContextMenu>
+                    </ListView.ContextMenu>
+                    <ListView.View>
+                        <GridView>
+                            <GridViewColumn Header="role" Width="72" DisplayMemberBinding="{Binding RoleText}" />
+                            <GridViewColumn Header="file" Width="240" DisplayMemberBinding="{Binding FileName}" />
+                            <GridViewColumn Header="size" Width="85" DisplayMemberBinding="{Binding SizeText}" />
+                            <GridViewColumn Header="modified" Width="125" DisplayMemberBinding="{Binding ModifiedText}" />
+                            <GridViewColumn Header="length" Width="70" DisplayMemberBinding="{Binding DurationText}" />
+                            <GridViewColumn Header="bitrate" Width="80" DisplayMemberBinding="{Binding BitrateText}" />
+                            <GridViewColumn Header="score" Width="55" DisplayMemberBinding="{Binding ScoreText}" />
+                            <GridViewColumn Header="folder" Width="320" DisplayMemberBinding="{Binding Folder}" />
+                        </GridView>
+                    </ListView.View>
+                </ListView>
+
+                <WrapPanel Grid.Row="2" Margin="0,6,0,6">
+                    <Button Content="Keep this copy" Click="OnKeepSelectedClick" Margin="0,0,6,0"
+                            IsEnabled="{Binding HasSelectedFile}"
+                            ToolTip="Override the pick for this group; the priorities keep deciding every other group." />
+                    <Button Content="Use ranked pick" Click="OnRestoreRankedClick" Margin="0,0,16,0"
+                            IsEnabled="{Binding HasSelectedGroup}"
+                            ToolTip="Hand this group back to the priorities." />
+                    <Button Content="Move group duplicates..." Click="OnMoveGroupClick" Margin="0,0,6,0"
+                            IsEnabled="{Binding HasSelectedGroup}" />
+                    <Button Content="Delete group duplicates..." Click="OnDeleteGroupClick"
+                            IsEnabled="{Binding HasSelectedGroup}" />
+                </WrapPanel>
+
+                <Border Grid.Row="3" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1"
+                        Background="{DynamicResource PanelBackground}" Padding="8">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <TextBlock Text="{Binding DetailsText}" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimary}" />
+                    </ScrollViewer>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- ── Status ───────────────────────────────────────────────────────── -->
+        <Grid Grid.Row="3" Margin="0,8,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="{Binding StatusText}" TextWrapping="Wrap" Style="{StaticResource HintText}"
+                       VerticalAlignment="Center" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <TextBlock Text="{Binding ProgressText}" Style="{StaticResource HintText}" VerticalAlignment="Center"
+                           MaxWidth="620" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+                <Button Content="Light / Dark" Click="OnToggleThemeClick" ToolTip="Switch between the light and the dark palette." />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

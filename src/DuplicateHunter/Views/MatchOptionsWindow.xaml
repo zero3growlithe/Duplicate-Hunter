@@ -1,0 +1,61 @@
+<Window x:Class="DuplicateHunter.Views.MatchOptionsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Matching parameters" Height="560" Width="620" MinHeight="480" MinWidth="560"
+        Background="{DynamicResource WindowBackground}"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <TextBlock Text="What has to match" Style="{StaticResource PanelHeaderText}" Margin="0,0,0,6" />
+
+                <TextBlock Text="How two files are compared" Margin="0,0,0,2" />
+                <ComboBox x:Name="ModeBox" Margin="0,0,0,4">
+                    <ComboBoxItem Content="Both - identical bytes first, then close names" />
+                    <ComboBoxItem Content="Identical bytes only" />
+                    <ComboBoxItem Content="Similar names only" />
+                </ComboBox>
+                <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,0,0,12"
+                           Text="Identical bytes are found by hashing files that share a size, so a renamed copy still shows up. Close names catch re-encodes, which share nothing but the title." />
+
+                <TextBlock Text="Ignore files smaller than (KB)" Margin="0,0,0,2" />
+                <TextBox x:Name="MinimumSizeBox" Width="120" HorizontalAlignment="Left" Margin="0,0,0,12" />
+
+                <TextBlock x:Name="SimilarityLabel" Text="Names must be at least 85 % alike" Margin="0,0,0,2" />
+                <Slider x:Name="SimilaritySlider" Minimum="50" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
+                        Value="85" Margin="0,0,0,2" />
+                <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,0,0,12"
+                           Text="Lower catches more re-encodes and also more false pairs; every row shows the percentage it matched at, so the decision stays visible." />
+
+                <TextBlock Text="Play time may differ by (seconds)" Margin="0,0,0,2" />
+                <TextBox x:Name="DurationSecondsBox" Width="120" HorizontalAlignment="Left" Margin="0,0,0,8" />
+
+                <TextBlock Text="...or by (percent of the longer track)" Margin="0,0,0,2" />
+                <TextBox x:Name="DurationPercentBox" Width="120" HorizontalAlignment="Left" Margin="0,0,0,4" />
+                <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,0,0,12"
+                           Text="Two copies of one track differ by a few milliseconds; a studio take and a live take do not. Whichever tolerance is larger wins, so long tracks are not judged too strictly." />
+
+                <TextBlock Text="Only these extensions (empty means every file)" Margin="0,0,0,2" />
+                <TextBox x:Name="ExtensionFilterBox" Margin="0,0,0,2" />
+                <TextBlock Style="{StaticResource HintText}" Text="For example: mp3, flac, m4a" Margin="0,0,0,12" />
+
+                <CheckBox x:Name="SubfoldersCheck" Content="Look inside subfolders" Margin="0,0,0,6" />
+                <CheckBox x:Name="SkipHiddenCheck" Content="Skip hidden and system files" Margin="0,0,0,6" />
+                <CheckBox x:Name="MusicOnlyCheck" Content="Only look at music files" Margin="0,0,0,6" />
+                <CheckBox x:Name="DifferentExtensionsCheck" Content="Pair the same track saved in different formats (mp3 next to flac)" Margin="0,0,0,6" />
+                <CheckBox x:Name="FastHashCheck" Content="Compare file heads first (much faster, same result)" Margin="0,0,0,6" />
+            </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button Content="Defaults" Click="OnDefaultsClick" Margin="0,0,8,0" MinWidth="90" />
+            <Button Content="Cancel" Click="OnCancelClick" IsCancel="True" Margin="0,0,8,0" MinWidth="90" />
+            <Button Content="OK" Click="OnOkClick" IsDefault="True" MinWidth="90" />
+        </StackPanel>
+    </Grid>
+</Window>

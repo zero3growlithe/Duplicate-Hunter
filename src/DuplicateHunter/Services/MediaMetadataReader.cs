@@ -649,7 +649,7 @@ namespace DuplicateHunter.Services
             else
             {
                 timescale = ReadBigEndian32(buffer, position + 16);
-                units = ReadBigEndian32(buffer, position + 20);
+                units = unchecked((uint)ReadBigEndian32(buffer, position + 20));
             }
 
             if (timescale <= 0 || units == 0)

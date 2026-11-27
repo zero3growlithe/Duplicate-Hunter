@@ -25,6 +25,7 @@ namespace DuplicateHunter.ViewModels
         public MainViewModel(UserSettings settings)
         {
             Settings = settings ?? new UserSettings();
+            History.Changed += OnHistoryChanged;
             foreach (string root in Settings.Matching.Roots)
             {
                 if (root.Length > 0 && !Roots.Contains(root, StringComparer.OrdinalIgnoreCase))
@@ -37,6 +38,13 @@ namespace DuplicateHunter.ViewModels
         public event PropertyChangedEventHandler? PropertyChanged;
 
         public UserSettings Settings { get; }
+
+        /// <summary>Ticks, removals and kept-copy overrides can all be stepped back through this.</summary>
+        public ViewStateHistory History { get; } = new ViewStateHistory();
+
+        public bool CanUndo => History.CanUndo;
+
+        public bool CanRedo => History.CanRedo;
 
         public MatchOptions Options => Settings.Matching;
 
@@ -267,6 +275,7 @@ namespace DuplicateHunter.ViewModels
                 }
 
                 SelectedGroup = Groups.Count > 0 ? Groups[0] : null;
+                History.Reset(Groups);
                 StatusText = result.SummaryText();
                 if (result.Warnings.Count > 0)
                 {
@@ -327,6 +336,65 @@ namespace DuplicateHunter.ViewModels
                 return;
             }
 
+            ApplyKeep(group, file);
+            History.Record(Groups);
+            StatusText = "'" + file.FileName + "' is now the copy to keep in that group.";
+        }
+
+        /// <summary>
+        /// Keeps the clicked copies - or, when nothing is clicked, the ticked ones - at most one per group.
+        /// </summary>
+        public void KeepFromSelection(IEnumerable<ScannedFile> files)
+        {
+            List<ScannedFile> targets = new List<ScannedFile>();
+            if (files != null)
+            {
+                foreach (ScannedFile file in files)
+                {
+                    targets.Add(file);
+                }
+            }
+            if (targets.Count == 0)
+            {
+                foreach (ScannedFile file in CheckedDuplicates())
+                {
+                    targets.Add(file);
+                }
+            }
+            if (targets.Count == 0)
+            {
+                StatusText = "Tick or click the copy you want to keep.";
+                return;
+            }
+
+            int changed = 0;
+            List<DuplicateGroup> handled = new List<DuplicateGroup>();
+            foreach (ScannedFile file in targets)
+            {
+                DuplicateGroup? owner = FindOwner(file);
+                if (owner == null || handled.Contains(owner))
+                {
+                    continue;   // one kept copy per group; the first pick wins
+                }
+                handled.Add(owner);
+                ApplyKeep(owner, file);
+                changed++;
+            }
+
+            if (changed == 0)
+            {
+                StatusText = "Those copies are not part of a group any more.";
+                return;
+            }
+
+            History.Record(Groups);
+            StatusText = changed == 1
+                ? "Kept the copy you picked."
+                : "Kept one copy in each of " + changed + " groups.";
+        }
+
+        private void ApplyKeep(DuplicateGroup group, ScannedFile file)
+        {
             group.PickTop(file);
             foreach (ScannedFile candidate in group.Files)
             {
@@ -336,7 +404,18 @@ namespace DuplicateHunter.ViewModels
             group.SortFiles();
             RefreshSelectedFiles();
             RaisePropertyChanged(nameof(GroupHeaderText));
-            StatusText = "'" + file.FileName + "' is now the copy to keep in that group.";
+        }
+
+        private DuplicateGroup? FindOwner(ScannedFile file)
+        {
+            foreach (DuplicateGroup group in Groups)
+            {
+                if (group.Files.Contains(file))
+                {
+                    return group;
+                }
+            }
+            return null;
         }
 
         /// <summary>Drops the manual pick and hands the decision back to the priorities.</summary>
@@ -350,62 +429,341 @@ namespace DuplicateHunter.ViewModels
             GroupRanker.Rank(group, Ranking);
             RefreshSelectedFiles();
             RaisePropertyChanged(nameof(GroupHeaderText));
+            History.Record(Groups);
             StatusText = "That group keeps the copy the priorities chose again.";
         }
 
-        // ── acting on duplicates ──────────────────────────────────────────────
-        public List<ScannedFile> CollectDuplicates(DuplicateGroup? onlyGroup)
+        // ── ticking ───────────────────────────────────────────────────────────
+        /// <summary>Every ticked duplicate in every group: exactly what the move and delete buttons touch.</summary>
+        public List<ScannedFile> CheckedDuplicates()
         {
             List<ScannedFile> files = new List<ScannedFile>();
-            if (onlyGroup != null)
-            {
-                foreach (ScannedFile file in onlyGroup.Duplicates)
-                {
-                    files.Add(file);
-                }
-                return files;
-            }
-
             foreach (DuplicateGroup group in Groups)
             {
                 foreach (ScannedFile file in group.Duplicates)
                 {
-                    files.Add(file);
+                    if (file.IsChecked)
+                    {
+                        files.Add(file);
+                    }
                 }
             }
             return files;
         }
 
-        public FileActionReport MoveDuplicates(DuplicateGroup? onlyGroup, string targetFolder, bool keepFolderStructure, bool overwriteExisting)
+        public int CheckedDuplicateCount()
         {
-            List<ScannedFile> files = CollectDuplicates(onlyGroup);
+            return CheckedDuplicates().Count;
+        }
+
+        public long CheckedDuplicateBytes()
+        {
+            long bytes = 0;
+            foreach (ScannedFile file in CheckedDuplicates())
+            {
+                bytes += file.SizeInBytes;
+            }
+            return bytes;
+        }
+
+        /// <summary>Spacebar on the copies list: ticks them all, unless every one of them is ticked already.</summary>
+        public void ToggleChecked(IEnumerable<ScannedFile> files)
+        {
+            List<ScannedFile> targets = new List<ScannedFile>();
+            if (files != null)
+            {
+                foreach (ScannedFile file in files)
+                {
+                    if (file.IsCheckable)
+                    {
+                        targets.Add(file);
+                    }
+                }
+            }
+            if (targets.Count == 0)
+            {
+                StatusText = "The kept copy has no box - it is the one staying.";
+                return;
+            }
+
+            bool tick = false;
+            foreach (ScannedFile file in targets)
+            {
+                if (!file.IsChecked)
+                {
+                    tick = true;
+                    break;
+                }
+            }
+            foreach (ScannedFile file in targets)
+            {
+                file.IsChecked = tick;
+            }
+
+            History.Record(Groups);
+            AfterListViewChange((tick ? "Ticked " : "Unticked ") + targets.Count
+                + (targets.Count == 1 ? " copy." : " copies."));
+        }
+
+        /// <summary>Spacebar on the groups list: ticks or unticks every duplicate inside the selected groups.</summary>
+        public void ToggleCheckedGroups(IEnumerable<DuplicateGroup> groups)
+        {
+            List<DuplicateGroup> targets = new List<DuplicateGroup>();
+            if (groups != null)
+            {
+                foreach (DuplicateGroup group in groups)
+                {
+                    targets.Add(group);
+                }
+            }
+            if (targets.Count == 0)
+            {
+                return;
+            }
+
+            bool allTicked = true;
+            foreach (DuplicateGroup group in targets)
+            {
+                if (group.CheckState != true)
+                {
+                    allTicked = false;
+                    break;
+                }
+            }
+            foreach (DuplicateGroup group in targets)
+            {
+                group.SetCheckedForDuplicates(!allTicked);
+            }
+
+            History.Record(Groups);
+            AfterListViewChange((allTicked ? "Unticked every duplicate in " : "Ticked every duplicate in ")
+                + targets.Count + (targets.Count == 1 ? " group." : " groups."));
+        }
+
+        /// <summary>Ticks or unticks every duplicate inside the given groups, in one undoable step.</summary>
+        public void SetGroupsChecked(IEnumerable<DuplicateGroup> groups, bool value)
+        {
+            List<DuplicateGroup> targets = new List<DuplicateGroup>();
+            if (groups != null)
+            {
+                foreach (DuplicateGroup group in groups)
+                {
+                    if (Groups.Contains(group))
+                    {
+                        targets.Add(group);
+                    }
+                }
+            }
+            if (targets.Count == 0)
+            {
+                return;
+            }
+
+            foreach (DuplicateGroup group in targets)
+            {
+                group.SetCheckedForDuplicates(value);
+            }
+
+            History.Record(Groups);
+            AfterListViewChange((value ? "Ticked every duplicate in " : "Unticked every duplicate in ")
+                + targets.Count + (targets.Count == 1 ? " group." : " groups."));
+        }
+
+        public void SetEveryGroupChecked(bool value)
+        {
+            if (Groups.Count == 0)
+            {
+                return;
+            }
+            foreach (DuplicateGroup group in Groups)
+            {
+                group.SetCheckedForDuplicates(value);
+            }
+            History.Record(Groups);
+            AfterListViewChange(value ? "Ticked every duplicate." : "Unticked everything.");
+        }
+
+        // ── taking things off the list (undoable, nothing is touched on the disk) ──
+        public void RemoveGroupsFromList(IEnumerable<DuplicateGroup> groups)
+        {
+            List<DuplicateGroup> targets = new List<DuplicateGroup>();
+            if (groups != null)
+            {
+                foreach (DuplicateGroup group in groups)
+                {
+                    if (Groups.Contains(group))
+                    {
+                        targets.Add(group);
+                    }
+                }
+            }
+            if (targets.Count == 0)
+            {
+                return;
+            }
+
+            foreach (DuplicateGroup group in targets)
+            {
+                if (ReferenceEquals(group, selectedGroup))
+                {
+                    SelectedGroup = null;
+                }
+                Groups.Remove(group);
+            }
+
+            History.Record(Groups);
+            AfterListViewChange("Removed " + targets.Count + (targets.Count == 1 ? " group" : " groups")
+                + " from the list · Ctrl+Z brings " + (targets.Count == 1 ? "it" : "them") + " back.");
+        }
+
+        public void RemoveFilesFromList(IEnumerable<ScannedFile> files)
+        {
+            HashSet<ScannedFile> targets = new HashSet<ScannedFile>();
+            if (files != null)
+            {
+                foreach (ScannedFile file in files)
+                {
+                    targets.Add(file);
+                }
+            }
+            if (targets.Count == 0)
+            {
+                return;
+            }
+
+            List<DuplicateGroup> emptied = new List<DuplicateGroup>();
+            int removed = 0;
+            foreach (DuplicateGroup group in Groups.ToList())
+            {
+                List<ScannedFile> gone = new List<ScannedFile>();
+                foreach (ScannedFile file in group.Files)
+                {
+                    if (targets.Contains(file))
+                    {
+                        gone.Add(file);
+                    }
+                }
+                if (gone.Count == 0)
+                {
+                    continue;
+                }
+
+                string? manualPath = group.IsManuallyPicked && group.TopFile != null ? group.TopFile.FullPath : null;
+                foreach (ScannedFile file in gone)
+                {
+                    group.Files.Remove(file);
+                    removed++;
+                }
+                if (group.Files.Count < 2)
+                {
+                    emptied.Add(group);
+                    continue;
+                }
+
+                // the copy that was kept may be the one that just went away
+                if (group.TopFile == null || !group.Files.Contains(group.TopFile))
+                {
+                    GroupRanker.Rank(group, Ranking);
+                    if (manualPath != null)
+                    {
+                        ScannedFile? picked = group.FindByPath(manualPath);
+                        if (picked != null)
+                        {
+                            group.PickTop(picked);
+                        }
+                    }
+                }
+                group.SortFiles();
+            }
+
+            foreach (DuplicateGroup group in emptied)
+            {
+                if (ReferenceEquals(group, selectedGroup))
+                {
+                    SelectedGroup = null;
+                }
+                Groups.Remove(group);
+            }
+
+            History.Record(Groups);
+            AfterListViewChange("Removed " + removed + (removed == 1 ? " copy" : " copies")
+                + " from the list · Ctrl+Z brings " + (removed == 1 ? "it" : "them") + " back.");
+        }
+
+        public void Undo()
+        {
+            if (!History.Undo(Groups))
+            {
+                StatusText = "Nothing left to undo.";
+                return;
+            }
+            AfterListViewChange("Undone.");
+        }
+
+        public void Redo()
+        {
+            if (!History.Redo(Groups))
+            {
+                StatusText = "Nothing left to redo.";
+                return;
+            }
+            AfterListViewChange("Redone.");
+        }
+
+        private void AfterListViewChange(string message)
+        {
+            if (selectedGroup != null && !Groups.Contains(selectedGroup))
+            {
+                selectedGroup = null;
+                RaisePropertyChanged(nameof(SelectedGroup));
+                RaisePropertyChanged(nameof(HasSelectedGroup));
+            }
+            if (selectedGroup == null && Groups.Count > 0)
+            {
+                SelectedGroup = Groups[0];
+            }
+            else
+            {
+                RefreshSelectedFiles();
+            }
+            RaisePropertyChanged(nameof(GroupHeaderText));
+            RaisePropertyChanged(nameof(HasResults));
+            RaisePropertyChanged(nameof(CanUndo));
+            RaisePropertyChanged(nameof(CanRedo));
+            StatusText = message;
+        }
+
+        // ── acting on the ticked duplicates ───────────────────────────────────
+        public FileActionReport MoveChecked(string targetFolder, bool keepFolderStructure, bool overwriteExisting)
+        {
+            List<ScannedFile> files = CheckedDuplicates();
             if (files.Count == 0)
             {
-                StatusText = "There are no duplicates to move.";
+                StatusText = "Nothing is ticked - tick the copies you want to move.";
                 return new FileActionReport("Move");
             }
 
             FileActionReport report = FileActions.MoveTo(files, targetFolder, keepFolderStructure, overwriteExisting);
-            ApplyReport(report, onlyGroup);
+            ApplyReport(report);
             return report;
         }
 
-        public FileActionReport DeleteDuplicates(DuplicateGroup? onlyGroup, bool useRecycleBin)
+        public FileActionReport DeleteChecked(bool useRecycleBin)
         {
-            List<ScannedFile> files = CollectDuplicates(onlyGroup);
+            List<ScannedFile> files = CheckedDuplicates();
             if (files.Count == 0)
             {
-                StatusText = "There are no duplicates to delete.";
+                StatusText = "Nothing is ticked - tick the copies you want to delete.";
                 return new FileActionReport("Delete");
             }
 
             FileActionReport report = FileActions.Delete(files, useRecycleBin);
-            ApplyReport(report, onlyGroup);
+            ApplyReport(report);
             return report;
         }
 
         /// <summary>Takes the files that really left the disk out of the groups, and drops groups that shrank to one.</summary>
-        private void ApplyReport(FileActionReport report, DuplicateGroup? onlyGroup)
+        private void ApplyReport(FileActionReport report)
         {
             HashSet<string> removedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (FileActionItemResult item in report.Items)
@@ -422,11 +780,6 @@ namespace DuplicateHunter.ViewModels
                 List<DuplicateGroup> toRemove = new List<DuplicateGroup>();
                 foreach (DuplicateGroup group in Groups)
                 {
-                    if (onlyGroup != null && !ReferenceEquals(group, onlyGroup))
-                    {
-                        continue;
-                    }
-
                     List<ScannedFile> gone = new List<ScannedFile>();
                     foreach (ScannedFile file in group.Files)
                     {
@@ -442,6 +795,12 @@ namespace DuplicateHunter.ViewModels
                     if (group.Files.Count < 2)
                     {
                         toRemove.Add(group);
+                        continue;
+                    }
+                    if (group.TopFile == null || !group.Files.Contains(group.TopFile))
+                    {
+                        GroupRanker.Rank(group, Ranking);
+                        group.SortFiles();
                     }
                 }
 
@@ -456,12 +815,18 @@ namespace DuplicateHunter.ViewModels
                 RaisePropertyChanged(nameof(HasResults));
             }
 
+            // moved and deleted files are gone from the disk, so the view history that remembers them is dropped
+            History.Reset(Groups);
+            RaisePropertyChanged(nameof(CanUndo));
+            RaisePropertyChanged(nameof(CanRedo));
+
             StatusText = report.Describe();
             if (report.FailedCount > 0)
             {
                 StatusText += " " + report.FailureSummary(3).Replace(Environment.NewLine, "; ");
             }
             RaisePropertyChanged(nameof(GroupHeaderText));
+            RefreshSelectedFiles();
         }
 
         // ── exporting ─────────────────────────────────────────────────────────
@@ -498,6 +863,12 @@ namespace DuplicateHunter.ViewModels
                 SelectedFiles.Add(file);
             }
             SelectedFile = SelectedFiles.Count > 0 ? SelectedFiles[0] : null;
+        }
+
+        private void OnHistoryChanged(object? sender, EventArgs e)
+        {
+            RaisePropertyChanged(nameof(CanUndo));
+            RaisePropertyChanged(nameof(CanRedo));
         }
 
         private void RaisePropertyChanged(string propertyName)

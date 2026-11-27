@@ -1,10 +1,27 @@
 <Window x:Class="DuplicateHunter.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Duplicate Hunter" Height="780" Width="1320" MinHeight="560" MinWidth="960"
+        Title="Duplicate Hunter" Height="780" Width="1360" MinHeight="560" MinWidth="980"
         Background="{DynamicResource WindowBackground}"
         Closing="OnWindowClosing"
-        Loaded="OnWindowLoaded">
+        Loaded="OnWindowLoaded"
+        PreviewKeyDown="OnWindowPreviewKeyDown">
+    <Window.Resources>
+        <!-- the box in front of every row: ticked means "the buttons may touch it" -->
+        <DataTemplate x:Key="GroupCheckBoxTemplate">
+            <CheckBox IsChecked="{Binding IsFullyChecked, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                      IsThreeState="False"
+                      ToolTip="Tick to let Move and Delete touch every duplicate in this group." />
+        </DataTemplate>
+        <DataTemplate x:Key="FileCheckBoxTemplate">
+            <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                      IsEnabled="{Binding IsCheckable}"
+                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                      ToolTip="Tick to let Move and Delete touch this copy; the kept copy has no box." />
+        </DataTemplate>
+    </Window.Resources>
+
     <Grid Margin="10">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -27,15 +44,26 @@
                     ToolTip="Minimum size, name similarity, length tolerance, which kinds of files." />
             <Button DockPanel.Dock="Left" Content="Priorities..." Click="OnPrioritiesClick" Margin="0,0,16,0"
                     ToolTip="What makes a copy worth keeping: bitrate, size, dates." />
+            <Button DockPanel.Dock="Left" Content="Undo" Click="OnUndoClick" Margin="0,0,6,0"
+                    IsEnabled="{Binding CanUndo}" ToolTip="Ctrl+Z - step back through ticks and removals." />
+            <Button DockPanel.Dock="Left" Content="Redo" Click="OnRedoClick"
+                    IsEnabled="{Binding CanRedo}" ToolTip="Ctrl+Y - step forward again." />
 
             <Button DockPanel.Dock="Right" Content="Report..." Click="OnExportReportClick" Margin="6,0,0,0"
                     IsEnabled="{Binding HasResults}" ToolTip="Write the whole scan out as readable text." />
             <Button DockPanel.Dock="Right" Content="Kept paths..." Click="OnExportKeptClick"
                     IsEnabled="{Binding HasResults}" ToolTip="Write one kept file path per line." />
-            <Button DockPanel.Dock="Right" Content="Delete all duplicates..." Click="OnDeleteAllClick" Margin="6,0"
-                    IsEnabled="{Binding HasResults}" ToolTip="Delete every duplicate in every group." />
-            <Button DockPanel.Dock="Right" Content="Move all duplicates..." Click="OnMoveAllClick" Margin="6,0"
-                    IsEnabled="{Binding HasResults}" ToolTip="Move every duplicate in every group to a folder." />
+            <Button DockPanel.Dock="Right" Content="Delete ticked..." Click="OnDeleteTickedClick" Margin="6,0"
+                    IsEnabled="{Binding HasResults}"
+                    ToolTip="Delete only the ticked copies. Nothing unticked is touched." />
+            <Button DockPanel.Dock="Right" Content="Move ticked..." Click="OnMoveTickedClick" Margin="6,0"
+                    IsEnabled="{Binding HasResults}"
+                    ToolTip="Move only the ticked copies to a folder. Nothing unticked is touched." />
+            <Button DockPanel.Dock="Right" Content="Untick all" Click="OnUntickAllClick" Margin="6,0"
+                    IsEnabled="{Binding HasResults}" />
+            <Button DockPanel.Dock="Right" Content="Tick all" Click="OnTickAllClick" Margin="6,0"
+                    IsEnabled="{Binding HasResults}"
+                    ToolTip="Ticks every duplicate; the kept copy in each group stays unticked." />
         </DockPanel>
 
         <!-- ── Folders ──────────────────────────────────────────────────────── -->
@@ -53,7 +81,7 @@
         <!-- ── Groups and copies ────────────────────────────────────────────── -->
         <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="520" MinWidth="320" />
+                <ColumnDefinition Width="560" MinWidth="340" />
                 <ColumnDefinition Width="6" />
                 <ColumnDefinition Width="*" MinWidth="340" />
             </Grid.ColumnDefinitions>
@@ -61,16 +89,20 @@
             <DockPanel Grid.Column="0">
                 <TextBlock DockPanel.Dock="Top" Text="Groups of copies" Style="{StaticResource PanelHeaderText}" Margin="0,0,0,4" />
                 <ListView x:Name="GroupsList" ItemsSource="{Binding Groups}" SelectedItem="{Binding SelectedGroup, Mode=TwoWay}"
-                          SelectionMode="Single">
+                          SelectionMode="Extended">
                     <ListView.ContextMenu>
                         <ContextMenu>
+                            <MenuItem Header="Tick every duplicate in the selected group(s)" Click="OnTickSelectedGroupsClick" />
+                            <MenuItem Header="Untick every duplicate in the selected group(s)" Click="OnUntickSelectedGroupsClick" />
+                            <Separator />
+                            <MenuItem Header="Remove the selected group(s) from the list  (Del)" Click="OnRemoveSelectedGroupsClick" />
+                            <Separator />
                             <MenuItem Header="Use the copy the priorities chose" Click="OnRestoreRankedClick" />
-                            <MenuItem Header="Move this group's duplicates..." Click="OnMoveGroupClick" />
-                            <MenuItem Header="Delete this group's duplicates..." Click="OnDeleteGroupClick" />
                         </ContextMenu>
                     </ListView.ContextMenu>
                     <ListView.View>
                         <GridView>
+                            <GridViewColumn Width="34" CellTemplate="{StaticResource GroupCheckBoxTemplate}" />
                             <GridViewColumn Header="kept copy" Width="230" DisplayMemberBinding="{Binding TopNameText}" />
                             <GridViewColumn Header="files" Width="50" DisplayMemberBinding="{Binding FileCount}" />
                             <GridViewColumn Header="dupes" Width="55" DisplayMemberBinding="{Binding DuplicateCount}" />
@@ -94,17 +126,21 @@
                 <TextBlock Grid.Row="0" Text="{Binding GroupHeaderText}" TextWrapping="Wrap" Style="{StaticResource HintText}" Margin="0,0,0,4" />
 
                 <ListView x:Name="FilesList" Grid.Row="1" ItemsSource="{Binding SelectedFiles}"
-                          SelectedItem="{Binding SelectedFile, Mode=TwoWay}" SelectionMode="Single"
+                          SelectedItem="{Binding SelectedFile, Mode=TwoWay}" SelectionMode="Extended"
                           MouseDoubleClick="OnFileDoubleClick">
                     <ListView.ContextMenu>
                         <ContextMenu>
                             <MenuItem Header="Keep this copy" Click="OnKeepSelectedClick" />
+                            <MenuItem Header="Tick / untick the selected copies  (Space)" Click="OnToggleSelectedFilesClick" />
+                            <MenuItem Header="Remove the selected copies from the list  (Del)" Click="OnRemoveSelectedFilesClick" />
+                            <Separator />
                             <MenuItem Header="Open the containing folder" Click="OnOpenFolderClick" />
                             <MenuItem Header="Copy the full path" Click="OnCopyPathClick" />
                         </ContextMenu>
                     </ListView.ContextMenu>
                     <ListView.View>
                         <GridView>
+                            <GridViewColumn Width="34" CellTemplate="{StaticResource FileCheckBoxTemplate}" />
                             <GridViewColumn Header="role" Width="72" DisplayMemberBinding="{Binding RoleText}" />
                             <GridViewColumn Header="file" Width="240" DisplayMemberBinding="{Binding FileName}" />
                             <GridViewColumn Header="size" Width="85" DisplayMemberBinding="{Binding SizeText}" />
@@ -112,22 +148,22 @@
                             <GridViewColumn Header="length" Width="70" DisplayMemberBinding="{Binding DurationText}" />
                             <GridViewColumn Header="bitrate" Width="80" DisplayMemberBinding="{Binding BitrateText}" />
                             <GridViewColumn Header="score" Width="55" DisplayMemberBinding="{Binding ScoreText}" />
-                            <GridViewColumn Header="folder" Width="320" DisplayMemberBinding="{Binding Folder}" />
+                            <GridViewColumn Header="folder" Width="300" DisplayMemberBinding="{Binding Folder}" />
                         </GridView>
                     </ListView.View>
                 </ListView>
 
                 <WrapPanel Grid.Row="2" Margin="0,6,0,6">
-                    <Button Content="Keep this copy" Click="OnKeepSelectedClick" Margin="0,0,6,0"
+                    <Button Content="Keep the selected copy" Click="OnKeepSelectedClick" Margin="0,0,6,0"
                             IsEnabled="{Binding HasSelectedFile}"
-                            ToolTip="Override the pick for this group; the priorities keep deciding every other group." />
+                            ToolTip="Override the pick for that group; the priorities keep deciding every other group." />
                     <Button Content="Use ranked pick" Click="OnRestoreRankedClick" Margin="0,0,16,0"
                             IsEnabled="{Binding HasSelectedGroup}"
                             ToolTip="Hand this group back to the priorities." />
-                    <Button Content="Move group duplicates..." Click="OnMoveGroupClick" Margin="0,0,6,0"
-                            IsEnabled="{Binding HasSelectedGroup}" />
-                    <Button Content="Delete group duplicates..." Click="OnDeleteGroupClick"
-                            IsEnabled="{Binding HasSelectedGroup}" />
+                    <Button Content="Move the ticked copies..." Click="OnMoveTickedClick" Margin="0,0,6,0"
+                            IsEnabled="{Binding HasResults}" />
+                    <Button Content="Delete the ticked copies..." Click="OnDeleteTickedClick"
+                            IsEnabled="{Binding HasResults}" />
                 </WrapPanel>
 
                 <Border Grid.Row="3" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1"
@@ -149,7 +185,7 @@
                        VerticalAlignment="Center" />
             <StackPanel Grid.Column="1" Orientation="Horizontal">
                 <TextBlock Text="{Binding ProgressText}" Style="{StaticResource HintText}" VerticalAlignment="Center"
-                           MaxWidth="620" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+                           MaxWidth="580" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
                 <Button Content="Light / Dark" Click="OnToggleThemeClick" ToolTip="Switch between the light and the dark palette." />
             </StackPanel>
         </Grid>

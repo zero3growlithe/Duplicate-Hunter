@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Linq;
 
@@ -27,6 +28,7 @@ namespace DuplicateHunter.Models
         {
             Label = label ?? string.Empty;
             Kind = kind;
+            Files.CollectionChanged += OnFilesChanged;
         }
 
         public event PropertyChangedEventHandler? PropertyChanged;
@@ -37,6 +39,109 @@ namespace DuplicateHunter.Models
         public DuplicateGroupKind Kind { get; }
 
         public ObservableCollection<ScannedFile> Files { get; } = new ObservableCollection<ScannedFile>();
+
+        /// <summary>
+        /// The group's own box: true when every duplicate is ticked, null when only some are. Setting it ticks or
+        /// unticks every duplicate at once (the kept copy has no box).
+        /// </summary>
+        public bool? CheckState
+        {
+            get
+            {
+                int duplicates = 0;
+                int checkedDuplicates = 0;
+                foreach (ScannedFile file in Files)
+                {
+                    if (file.IsTop)
+                    {
+                        continue;
+                    }
+                    duplicates++;
+                    if (file.IsChecked)
+                    {
+                        checkedDuplicates++;
+                    }
+                }
+                if (duplicates == 0 || checkedDuplicates == 0)
+                {
+                    return false;
+                }
+                return checkedDuplicates == duplicates ? true : (bool?)null;
+            }
+            set
+            {
+                SetCheckedForDuplicates(value == true);
+            }
+        }
+
+        /// <summary>
+        /// Plain-bool view of <see cref="CheckState"/> for the checkbox column: a three-state box bound to a
+        /// nullable bool coerces null back to false and would untick everything just by being displayed.
+        /// </summary>
+        public bool IsFullyChecked
+        {
+            get => CheckState == true;
+            set => SetCheckedForDuplicates(value);
+        }
+
+        public int CheckedDuplicateCount
+        {
+            get
+            {
+                int total = 0;
+                foreach (ScannedFile file in Files)
+                {
+                    if (!file.IsTop && file.IsChecked)
+                    {
+                        total++;
+                    }
+                }
+                return total;
+            }
+        }
+
+        /// <summary>Ticks or unticks every duplicate in the group; the kept copy is left alone.</summary>
+        public void SetCheckedForDuplicates(bool value)
+        {
+            foreach (ScannedFile file in Files)
+            {
+                if (!file.IsTop)
+                {
+                    file.IsChecked = value;
+                }
+            }
+            RaiseCheckState();
+        }
+
+        /// <summary>Swaps the whole member list, detaching and re-attaching the tick watchers on the way.</summary>
+        public void ReplaceFiles(IEnumerable<ScannedFile> files)
+        {
+            foreach (ScannedFile existing in Files)
+            {
+                existing.PropertyChanged -= OnFilePropertyChanged;
+            }
+            Files.Clear();
+            if (files != null)
+            {
+                foreach (ScannedFile file in files)
+                {
+                    Files.Add(file);
+                }
+            }
+            RaiseCheckState();
+        }
+
+        /// <summary>Puts a remembered kept copy back, used by undo and redo.</summary>
+        public void RestoreTop(ScannedFile? top, bool manuallyPicked)
+        {
+            foreach (ScannedFile file in Files)
+            {
+                file.IsTop = ReferenceEquals(file, top);
+            }
+            manualTopPath = manuallyPicked && top != null ? top.FullPath : null;
+            TopFile = top;
+            RaisePropertyChanged(nameof(IsManuallyPicked));
+        }
 
         public ScannedFile? TopFile
         {
@@ -209,11 +314,57 @@ namespace DuplicateHunter.Models
                 .ThenBy(file => file.FileName, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
 
+            // detach first: Clear() raises a Reset that carries no OldItems, so the tick watchers would
+            // otherwise be attached twice after the first re-sort
+            foreach (ScannedFile file in Files)
+            {
+                file.PropertyChanged -= OnFilePropertyChanged;
+            }
             Files.Clear();
             foreach (ScannedFile file in ordered)
             {
                 Files.Add(file);
             }
+        }
+
+        private void OnFilesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+        {
+            if (e.OldItems != null)
+            {
+                foreach (object item in e.OldItems)
+                {
+                    if (item is ScannedFile removed)
+                    {
+                        removed.PropertyChanged -= OnFilePropertyChanged;
+                    }
+                }
+            }
+            if (e.NewItems != null)
+            {
+                foreach (object item in e.NewItems)
+                {
+                    if (item is ScannedFile added)
+                    {
+                        added.PropertyChanged += OnFilePropertyChanged;
+                    }
+                }
+            }
+            RaiseCheckState();
+        }
+
+        private void OnFilePropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(ScannedFile.IsChecked) || e.PropertyName == nameof(ScannedFile.IsTop))
+            {
+                RaiseCheckState();
+            }
+        }
+
+        private void RaiseCheckState()
+        {
+            RaisePropertyChanged(nameof(CheckState));
+            RaisePropertyChanged(nameof(IsFullyChecked));
+            RaisePropertyChanged(nameof(CheckedDuplicateCount));
         }
 
         private void RaisePropertyChanged(string propertyName)

@@ -41,9 +41,34 @@ The Windows folder dialog only honours a multi-selection on Windows 11, which is
 - **Below the copies**: the metadata panel. Path, size, created and modified dates, and for music the length,
   bitrate, average bitrate, container, title, artist, album and track number. The same panel explains *why*
   the kept copy won ("best bitrate (320 kbps), largest copy (48.2 MB)").
-- **Keep this copy** overrides the pick for that group only; **Use ranked pick** hands it back to the
-  priorities. Every other group keeps following the ranking.
+- **Keep the selected copy** overrides the pick for that group only; **Use ranked pick** hands it back to
+  the priorities. Every other group keeps following the ranking.
 - Double-clicking a copy opens its folder with the file selected.
+
+## Ticking, and acting only on what you ticked
+
+Every group row and every copy row has a box in front of it. The boxes are the **only** thing the move and
+delete buttons look at:
+
+- a copy's box is ticked by default, so `Tick all` / `Untick all` are there to narrow things down;
+- the kept copy has no box - it is the one staying, and it can never be moved or deleted by accident;
+- the group's box ticks or unticks every duplicate inside it at once;
+- **Move ticked...** and **Delete ticked...** work on the ticked copies across all groups. Nothing unticked is
+  touched, not even in the same group. The delete dialog says how many files it is about to act on.
+
+Both lists take a multi-selection (Ctrl-click, Shift-click, Ctrl+A).
+
+Keyboard:
+
+- **Space** ticks or unticks the selected copies (or, in the groups list, every duplicate in the selected
+  groups) - undoable;
+- **Del** takes the selected groups, or the selected copies, off the list - undoable, and it touches nothing on
+  the disk; deleting files is still the two buttons above, with their own confirmation;
+- **Ctrl+Z** undoes a tick, a removal, or a kept-copy override; **Ctrl+Y** (or Ctrl+Shift+Z) redoes it. The
+  Undo and Redo buttons in the toolbar do the same and grey out when there is nothing left to step through.
+
+Undo covers the list and the ticks, not the disk: after a move or a delete has really run, the history is
+cleared instead of pretending the files could be brought back.
 
 ## Priorities
 
@@ -76,12 +101,12 @@ re-scanned or re-read.
 
 ## Removing duplicates
 
-- **Move all duplicates... / Move group duplicates...** - pick a target folder. With *keep the original folder
+- **Move ticked...** - pick a target folder. With *keep the original folder
   structure* on, the scanned folder and everything below it is rebuilt under the target, so nothing collides
   and you can see where each file came from; with it off every file lands directly in the target. Names that
   are already taken get a number added unless you tick *replace*.
-- **Delete all duplicates... / Delete group duplicates...** - you choose between the Recycle Bin (recoverable)
-  and a permanent delete, and the permanent one asks again.
+- **Delete ticked...** - you choose between the Recycle Bin (recoverable) and a permanent delete, and the
+  permanent one asks again.
 
 The kept copy is never touched. Groups that shrink to a single file disappear from the list, and the status
 line reports what worked and what did not (locked files, missing folders, permissions).

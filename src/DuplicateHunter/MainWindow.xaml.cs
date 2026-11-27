@@ -6,6 +6,8 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 using DuplicateHunter.Models;
 using DuplicateHunter.Services;
 using DuplicateHunter.ViewModels;
@@ -168,30 +170,24 @@ namespace DuplicateHunter
             viewModel.ReRank();
         }
 
-        // ── acting on the duplicates ──────────────────────────────────────────
-        private void OnMoveAllClick(object sender, RoutedEventArgs e)
+        // ── acting on the ticked copies ───────────────────────────────────────
+        private void OnMoveTickedClick(object sender, RoutedEventArgs e)
         {
-            MoveDuplicates(null);
-        }
-
-        private void OnMoveGroupClick(object sender, RoutedEventArgs e)
-        {
-            MoveDuplicates(viewModel.SelectedGroup);
-        }
-
-        private void MoveDuplicates(DuplicateGroup? onlyGroup)
-        {
-            List<ScannedFile> files = viewModel.CollectDuplicates(onlyGroup);
+            List<ScannedFile> files = viewModel.CheckedDuplicates();
             if (files.Count == 0)
             {
-                MessageBox.Show(this, "There are no duplicates to move.", "Duplicate Hunter", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(
+                    this,
+                    "Nothing is ticked. Tick the copies you want to move, or press Space on the selected rows.",
+                    "Duplicate Hunter",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
                 return;
             }
 
             MoveDuplicatesWindow window = new MoveDuplicatesWindow(viewModel.Settings, files);
             window.Owner = this;
-            bool? accepted = window.ShowDialog();
-            if (accepted != true)
+            if (window.ShowDialog() != true)
             {
                 return;
             }
@@ -200,37 +196,31 @@ namespace DuplicateHunter
             viewModel.Settings.MoveKeepFolderStructure = window.KeepFolderStructure;
             viewModel.Settings.Save();
 
-            FileActionReport report = viewModel.MoveDuplicates(onlyGroup, window.TargetFolder, window.KeepFolderStructure, window.OverwriteExisting);
+            FileActionReport report = viewModel.MoveChecked(window.TargetFolder, window.KeepFolderStructure, window.OverwriteExisting);
             ReportOutcome(report);
         }
 
-        private void OnDeleteAllClick(object sender, RoutedEventArgs e)
+        private void OnDeleteTickedClick(object sender, RoutedEventArgs e)
         {
-            DeleteDuplicates(null);
-        }
-
-        private void OnDeleteGroupClick(object sender, RoutedEventArgs e)
-        {
-            DeleteDuplicates(viewModel.SelectedGroup);
-        }
-
-        private void DeleteDuplicates(DuplicateGroup? onlyGroup)
-        {
-            List<ScannedFile> files = viewModel.CollectDuplicates(onlyGroup);
+            List<ScannedFile> files = viewModel.CheckedDuplicates();
             if (files.Count == 0)
             {
-                MessageBox.Show(this, "There are no duplicates to delete.", "Duplicate Hunter", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(
+                    this,
+                    "Nothing is ticked. Tick the copies you want to delete, or press Space on the selected rows.",
+                    "Duplicate Hunter",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
                 return;
             }
 
-            string scope = onlyGroup == null ? "in every group" : "in this group";
             MessageBoxResult first = MessageBox.Show(
                 this,
-                "There are " + files.Count + " duplicate file(s) " + scope + "." + Environment.NewLine + Environment.NewLine
+                "Delete the " + files.Count + " ticked duplicate(s)? Nothing unticked is touched." + Environment.NewLine + Environment.NewLine
                 + "Yes - send them to the Recycle Bin (recoverable)" + Environment.NewLine
                 + "No - delete them for good" + Environment.NewLine
                 + "Cancel - do nothing",
-                "Delete duplicates",
+                "Delete the ticked copies",
                 MessageBoxButton.YesNoCancel,
                 MessageBoxImage.Warning);
             if (first == MessageBoxResult.Cancel)
@@ -257,7 +247,7 @@ namespace DuplicateHunter
             viewModel.Settings.DeleteToRecycleBin = useRecycleBin;
             viewModel.Settings.Save();
 
-            FileActionReport report = viewModel.DeleteDuplicates(onlyGroup, useRecycleBin);
+            FileActionReport report = viewModel.DeleteChecked(useRecycleBin);
             ReportOutcome(report);
         }
 
@@ -276,25 +266,176 @@ namespace DuplicateHunter
                 MessageBoxImage.Warning);
         }
 
-        // ── picking the kept copy ─────────────────────────────────────────────
+        // ── ticking, removing, stepping back ─────────────────────────────────
         private void OnKeepSelectedClick(object sender, RoutedEventArgs e)
         {
-            if (viewModel.SelectedGroup == null || viewModel.SelectedFile == null)
+            List<ScannedFile> picked = SelectedFiles();
+            if (picked.Count == 0 && viewModel.CheckedDuplicates().Count == 0)
             {
                 MessageBox.Show(this, "Pick a copy in the list first.", "Duplicate Hunter", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
-            viewModel.KeepInstead(viewModel.SelectedGroup, viewModel.SelectedFile);
+            viewModel.KeepFromSelection(picked);
         }
 
         private void OnRestoreRankedClick(object sender, RoutedEventArgs e)
         {
-            if (viewModel.SelectedGroup == null)
+            List<DuplicateGroup> groups = SelectedGroups();
+            DuplicateGroup? group = groups.Count > 0 ? groups[0] : viewModel.SelectedGroup;
+            if (group == null)
             {
                 MessageBox.Show(this, "Pick a group on the left first.", "Duplicate Hunter", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
-            viewModel.RestoreRankedTop(viewModel.SelectedGroup);
+            viewModel.RestoreRankedTop(group);
+        }
+
+        private void OnTickAllClick(object sender, RoutedEventArgs e)
+        {
+            viewModel.SetEveryGroupChecked(true);
+        }
+
+        private void OnUntickAllClick(object sender, RoutedEventArgs e)
+        {
+            viewModel.SetEveryGroupChecked(false);
+        }
+
+        private void OnTickSelectedGroupsClick(object sender, RoutedEventArgs e)
+        {
+            viewModel.SetGroupsChecked(SelectedGroups(), true);
+        }
+
+        private void OnUntickSelectedGroupsClick(object sender, RoutedEventArgs e)
+        {
+            viewModel.SetGroupsChecked(SelectedGroups(), false);
+        }
+
+        private void OnToggleSelectedFilesClick(object sender, RoutedEventArgs e)
+        {
+            viewModel.ToggleChecked(SelectedFiles());
+        }
+
+        private void OnRemoveSelectedGroupsClick(object sender, RoutedEventArgs e)
+        {
+            viewModel.RemoveGroupsFromList(SelectedGroups());
+        }
+
+        private void OnRemoveSelectedFilesClick(object sender, RoutedEventArgs e)
+        {
+            viewModel.RemoveFilesFromList(SelectedFiles());
+        }
+
+        private void OnUndoClick(object sender, RoutedEventArgs e)
+        {
+            viewModel.Undo();
+        }
+
+        private void OnRedoClick(object sender, RoutedEventArgs e)
+        {
+            viewModel.Redo();
+        }
+
+        // ── keyboard ──────────────────────────────────────────────────────────
+        private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            bool control = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control;
+            bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
+
+            if (control && e.Key == Key.Z && !shift)
+            {
+                viewModel.Undo();
+                e.Handled = true;
+                return;
+            }
+            if (control && (e.Key == Key.Y || (e.Key == Key.Z && shift)))
+            {
+                viewModel.Redo();
+                e.Handled = true;
+                return;
+            }
+
+            if (viewModel.IsBusy)
+            {
+                return;
+            }
+
+            bool onGroups = IsFocusInside(GroupsList);
+            bool onFiles = IsFocusInside(FilesList);
+            if (!onGroups && !onFiles)
+            {
+                return;
+            }
+
+            if (e.Key == Key.Space)
+            {
+                // Space ticks instead of moving the selection around, and it is undoable like every other change
+                if (onGroups)
+                {
+                    viewModel.ToggleCheckedGroups(SelectedGroups());
+                }
+                else
+                {
+                    viewModel.ToggleChecked(SelectedFiles());
+                }
+                e.Handled = true;
+                return;
+            }
+
+            if (e.Key == Key.Delete)
+            {
+                // only the list is touched here; no file on the disk is deleted
+                if (onGroups)
+                {
+                    viewModel.RemoveGroupsFromList(SelectedGroups());
+                }
+                else
+                {
+                    viewModel.RemoveFilesFromList(SelectedFiles());
+                }
+                e.Handled = true;
+            }
+        }
+
+        private static bool IsFocusInside(DependencyObject container)
+        {
+            DependencyObject? current = Keyboard.FocusedElement as DependencyObject;
+            while (current != null)
+            {
+                if (ReferenceEquals(current, container))
+                {
+                    return true;
+                }
+                current = current is Visual || current is System.Windows.Media.Media3D.Visual3D
+                    ? VisualTreeHelper.GetParent(current)
+                    : LogicalTreeHelper.GetParent(current);
+            }
+            return false;
+        }
+
+        private List<ScannedFile> SelectedFiles()
+        {
+            List<ScannedFile> files = new List<ScannedFile>();
+            foreach (object item in FilesList.SelectedItems)
+            {
+                if (item is ScannedFile file)
+                {
+                    files.Add(file);
+                }
+            }
+            return files;
+        }
+
+        private List<DuplicateGroup> SelectedGroups()
+        {
+            List<DuplicateGroup> groups = new List<DuplicateGroup>();
+            foreach (object item in GroupsList.SelectedItems)
+            {
+                if (item is DuplicateGroup group)
+                {
+                    groups.Add(group);
+                }
+            }
+            return groups;
         }
 
         // ── exporting ─────────────────────────────────────────────────────────

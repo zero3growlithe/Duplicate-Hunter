@@ -15,6 +15,7 @@ namespace DuplicateHunter.Models
         private MediaInfo? media;
         private bool mediaLoaded;
         private bool isTop;
+        private bool isChecked = true;
         private double score;
         private string keepReason = string.Empty;
 
@@ -166,10 +167,37 @@ namespace DuplicateHunter.Models
                     return;
                 }
                 isTop = value;
+                if (isTop)
+                {
+                    // the copy that is kept is never a candidate for the actions
+                    isChecked = false;
+                    RaisePropertyChanged(nameof(IsChecked));
+                }
                 RaisePropertyChanged(nameof(IsTop));
                 RaisePropertyChanged(nameof(RoleText));
+                RaisePropertyChanged(nameof(IsCheckable));
             }
         }
+
+        /// <summary>
+        /// Ticked means "the move, delete and keep buttons are allowed to touch this file". Only the duplicates
+        /// carry the tick; the kept copy's box is disabled.
+        /// </summary>
+        public bool IsChecked
+        {
+            get => isChecked;
+            set
+            {
+                if (isChecked == value)
+                {
+                    return;
+                }
+                isChecked = value;
+                RaisePropertyChanged(nameof(IsChecked));
+            }
+        }
+
+        public bool IsCheckable => !isTop;
 
         /// <summary>How strongly this file wins the ranking inside its group.</summary>
         public double Score

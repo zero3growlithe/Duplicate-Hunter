@@ -309,6 +309,7 @@ namespace DuplicateHunter.Services
                 return string.Empty;
             }
 
+            // the manual folds first, so the letters NFD cannot split are gone before the normalisation pass
             StringBuilder builder = new StringBuilder(text.Length);
             foreach (char character in text)
             {
@@ -355,17 +356,93 @@ namespace DuplicateHunter.Services
                     builder.Append(character);
                     continue;
                 }
+                builder.Append(character);
+            }
 
-                string decomposed = character.ToString().Normalize(NormalizationForm.FormD);
-                foreach (char part in decomposed)
+            string folded = StripInvalidSurrogates(builder.ToString());
+            string decomposed = TryNormalize(folded, NormalizationForm.FormD);
+
+            StringBuilder stripped = new StringBuilder(decomposed.Length);
+            foreach (char part in decomposed)
+            {
+                if (CharUnicodeInfo.GetUnicodeCategory(part) != UnicodeCategory.NonSpacingMark)
                 {
-                    if (CharUnicodeInfo.GetUnicodeCategory(part) != UnicodeCategory.NonSpacingMark)
-                    {
-                        builder.Append(part);
-                    }
+                    stripped.Append(part);
                 }
             }
-            return builder.ToString().Normalize(NormalizationForm.FormC);
+            return TryNormalize(stripped.ToString(), NormalizationForm.FormC);
+        }
+
+        /// <summary>
+        /// NTFS allows file names with an unpaired surrogate, and <see cref="string.Normalize"/> throws
+        /// "String contains invalid Unicode code points" on those - one such name would end the whole scan.
+        /// Proper pairs (emoji, rare CJK) are kept; the broken halves are dropped.
+        /// </summary>
+        private static string StripInvalidSurrogates(string text)
+        {
+            bool hasLoneSurrogate = false;
+            for (int index = 0; index < text.Length; index++)
+            {
+                char character = text[index];
+                if (!char.IsSurrogate(character))
+                {
+                    continue;
+                }
+                bool paired = char.IsHighSurrogate(character)
+                    && index + 1 < text.Length
+                    && char.IsLowSurrogate(text[index + 1]);
+                if (paired)
+                {
+                    index++;
+                    continue;
+                }
+                hasLoneSurrogate = true;
+                break;
+            }
+
+            if (!hasLoneSurrogate)
+            {
+                return text;
+            }
+
+            StringBuilder builder = new StringBuilder(text.Length);
+            for (int index = 0; index < text.Length; index++)
+            {
+                char character = text[index];
+                if (char.IsHighSurrogate(character))
+                {
+                    if (index + 1 < text.Length && char.IsLowSurrogate(text[index + 1]))
+                    {
+                        builder.Append(character);
+                        builder.Append(text[index + 1]);
+                        index++;
+                    }
+                    continue;
+                }
+                if (char.IsLowSurrogate(character))
+                {
+                    continue;
+                }
+                builder.Append(character);
+            }
+            return builder.ToString();
+        }
+
+        private static string TryNormalize(string text, NormalizationForm form)
+        {
+            if (text.Length == 0)
+            {
+                return text;
+            }
+            try
+            {
+                return text.Normalize(form);
+            }
+            catch (ArgumentException)
+            {
+                // never let one name take the scan down, even if something else slips through
+                return text;
+            }
         }
     }
 }

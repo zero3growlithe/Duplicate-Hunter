@@ -278,8 +278,10 @@ namespace DuplicateHunter.ViewModels
             {
                 StatusText = "Scan stopped.";
             }
-            catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException || exception is ArgumentException)
+            catch (Exception exception)
             {
+                // a scan walks whatever happens to be on the disk, so a surprise is reported in the status
+                // line rather than taking the window down (odd file names, a vanished drive, a full disk)
                 StatusText = "Scan failed: " + exception.Message;
             }
             finally

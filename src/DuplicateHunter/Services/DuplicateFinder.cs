@@ -409,7 +409,7 @@ namespace DuplicateHunter.Services
             string[][] tokens = new string[count][];
             for (int index = 0; index < count; index++)
             {
-                normalized[index] = NameMatcher.Normalize(candidates[index].FullPath);
+                normalized[index] = SafeNormalize(candidates[index]);
                 tokens[index] = NameMatcher.Tokenize(normalized[index]).ToArray();
             }
 
@@ -605,6 +605,20 @@ namespace DuplicateHunter.Services
                 }
 
                 result.Groups.Add(group);
+            }
+        }
+
+        /// <summary>A name the matcher trips over must cost that one file a chance to match, not the whole scan.</summary>
+        private static string SafeNormalize(ScannedFile file)
+        {
+            try
+            {
+                return NameMatcher.Normalize(file.FullPath);
+            }
+            catch (ArgumentException)
+            {
+                string name = file.FileName;
+                return name.ToLowerInvariant();
             }
         }
 

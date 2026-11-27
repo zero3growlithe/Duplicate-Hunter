@@ -24,6 +24,12 @@ file names, then the play time, and then hands the group to a ranking that prefe
 Every group is shown with the number of copies, the number of duplicates and how much space reclaiming them
 would give back. Rows also say how the group was found (`identical bytes` or `e.g. 97 % name match`).
 
+## Choosing folders
+
+`Add folder...` opens the app's own folder browser: navigate with the path box, the drive list, double-click or
+`Up`, then pick **several folders at once** with Ctrl-click, Shift-click or Ctrl+A and press *Add selected*.
+The Windows folder dialog only honours a multi-selection on Windows 11, which is why the app does not use it.
+
 ## The window
 
 - **Left**: the groups. The kept copy of each group is listed first, with duplicate count and reclaimable size.

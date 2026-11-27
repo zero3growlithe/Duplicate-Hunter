@@ -199,6 +199,25 @@ namespace DuplicateHunter.ViewModels
             return true;
         }
 
+        /// <summary>One summary line after the picker, instead of the last folder's message winning.</summary>
+        public void AnnounceFolders(int added, int chosen)
+        {
+            if (chosen <= 0)
+            {
+                return;
+            }
+            if (added == 0)
+            {
+                StatusText = chosen == 1
+                    ? "That folder was already in the list."
+                    : "All " + chosen + " folders were already in the list.";
+                return;
+            }
+            StatusText = added == chosen
+                ? (added == 1 ? "Added 1 folder." : "Added " + added + " folders.")
+                : "Added " + added + " of " + chosen + " folders; the rest were already listed.";
+        }
+
         public void RemoveRoot(string folder)
         {
             if (folder == null)

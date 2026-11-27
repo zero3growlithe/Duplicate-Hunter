@@ -92,21 +92,28 @@ namespace DuplicateHunter
 
         private void OnAddFolderClick(object sender, RoutedEventArgs e)
         {
-            OpenFolderDialog dialog = new OpenFolderDialog
-            {
-                Title = "Pick a folder to look for duplicates in",
-                Multiselect = true
-            };
-            bool? accepted = dialog.ShowDialog(this);
-            if (accepted != true)
+            // the Windows folder dialog only honours a multi-selection on Windows 11, so the app brings
+            // its own picker with a real extended-selection list
+            string start = viewModel.Roots.Count > 0
+                ? viewModel.Roots[viewModel.Roots.Count - 1]
+                : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+
+            FolderPickerWindow window = new FolderPickerWindow(start);
+            window.Owner = this;
+            if (window.ShowDialog() != true)
             {
                 return;
             }
 
-            foreach (string folder in dialog.FolderNames)
+            int added = 0;
+            foreach (string folder in window.SelectedFolders)
             {
-                viewModel.AddRoot(folder);
+                if (viewModel.AddRoot(folder))
+                {
+                    added++;
+                }
             }
+            viewModel.AnnounceFolders(added, window.SelectedFolders.Count);
         }
 
         private void OnRemoveFolderClick(object sender, RoutedEventArgs e)

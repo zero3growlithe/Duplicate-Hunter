@@ -21,6 +21,10 @@ file names, then the play time, and then hands the group to a ranking that prefe
    (`Track 01` is not `Track 02`, `Movement 2` is not `Movement 3`), and a group never chains: a file joins
    only when it looks like every copy already in the group, so A~B and B~C can no longer drag C into A's
    group and turn a whole library into one "duplicate" set. No name-based group grows past 40 files.
+   Files that the byte pass already paired up are not skipped: each byte-identical group becomes the seed of a
+   name group, so `track.m4a` (twice, in two folders) and `track.opus` (twice) end up as **one** group of four
+   instead of two groups of two. Two byte-identical groups merge only when their names are close **and** their
+   play times agree, and with *pair different formats* switched off they are left apart.
 4. **Ranks every group**: which copy is kept is decided per group by the priorities (see below), never by a
    global threshold.
 
@@ -96,8 +100,8 @@ re-scanned or re-read.
   shows the percentage it matched at)
 - play time tolerance in seconds and in percent
 - extension filter (`mp3, flac` - empty means everything)
-- subfolders, hidden/system files, music only, pairing different formats (`track.mp3` next to `track.flac`),
-  and the quick head hash
+- subfolders, hidden/system files, music only, pairing different formats (`track.mp3` next to `track.flac`;
+  switching it off keeps each container in its own group), and the quick head hash
 
 ## Removing duplicates
 

@@ -400,6 +400,11 @@ namespace DuplicateHunter.Services
         /// single best neighbour instead would let A~B and B~C drag C into A's group, which is how a whole music
         /// library ends up as one "duplicate" group.
         /// </summary>
+        /// <summary>
+        /// Groups the files whose names are close enough. Copies that the byte pass already paired up are not left
+        /// out: every byte-identical group becomes the seed of a cluster, and two of those seeds merge when they
+        /// describe the same track - so one song in two containers ends up as one group, not two.
+        /// </summary>
         private void FindSimilarNameGroups(
             List<ScannedFile> files,
             MatchOptions options,
@@ -408,26 +413,20 @@ namespace DuplicateHunter.Services
             IProgress<ScanProgress>? progress,
             CancellationToken cancellationToken)
         {
-            List<ScannedFile> candidates = new List<ScannedFile>();
-            foreach (ScannedFile file in files)
-            {
-                if (!alreadyGrouped.Contains(file.FullPath))
-                {
-                    candidates.Add(file);
-                }
-            }
-            if (candidates.Count < 2)
+            int count = files.Count;
+            if (count < 2)
             {
                 return;
             }
 
-            int count = candidates.Count;
             string[] normalized = new string[count];
             string[][] tokens = new string[count][];
+            Dictionary<string, int> indexByPath = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             for (int index = 0; index < count; index++)
             {
-                normalized[index] = SafeNormalize(candidates[index]);
+                normalized[index] = SafeNormalize(files[index]);
                 tokens[index] = NameMatcher.Tokenize(normalized[index]).ToArray();
+                indexByPath[files[index].FullPath] = index;
             }
 
             double threshold = options.NameSimilarityFraction;
@@ -436,24 +435,33 @@ namespace DuplicateHunter.Services
 
             Dictionary<string, List<int>> postings = new Dictionary<string, List<int>>(StringComparer.Ordinal);
             List<NameCluster> clusters = new List<NameCluster>();
-            HashSet<int> nearby = new HashSet<int>();
+            HashSet<NameCluster> nearby = new HashSet<NameCluster>();
+
+            SeedClustersFromExactGroups(files, result, indexByPath, tokens, clusters, postings);
+            MergeSeedClusters(clusters, files, normalized, options, threshold, memberFloor);
 
             for (int index = 0; index < count; index++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                ScannedFile file = files[index];
+                if (alreadyGrouped.Contains(file.FullPath))
+                {
+                    // it already sits in a byte-identical group, and that group is one of the seeds above
+                    continue;
+                }
+
                 if (index % 50 == 0)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
                     Report(progress, new ScanProgress
                     {
                         Phase = "Comparing names",
                         FilesSeen = index,
                         FilesToCompare = count,
                         GroupsFound = result.Groups.Count,
-                        CurrentPath = candidates[index].FileName
+                        CurrentPath = file.FileName
                     });
                 }
 
-                ScannedFile file = candidates[index];
                 bool fileIsMusic = file.IsMusic;
                 bool fileDurationKnown = false;
                 double fileSeconds = 0.0;
@@ -476,9 +484,15 @@ namespace DuplicateHunter.Services
                     }
                     foreach (int clusterIndex in list)
                     {
-                        if (clusters[clusterIndex].Members.Count < SimilarGroupLimit)
+                        // a merged seed hands its newcomers to the cluster that absorbed it
+                        NameCluster cluster = clusters[clusterIndex];
+                        while (cluster.AbsorbedInto != null)
                         {
-                            nearby.Add(clusterIndex);
+                            cluster = cluster.AbsorbedInto;
+                        }
+                        if (cluster.Members.Count < SimilarGroupLimit)
+                        {
+                            nearby.Add(cluster);
                         }
                     }
                     if (nearby.Count > MaxCandidateClusters)
@@ -491,9 +505,15 @@ namespace DuplicateHunter.Services
                 double bestSimilarity = 0.0;
                 bool bestConfirmed = false;
 
-                foreach (int clusterIndex in nearby)
+                foreach (NameCluster cluster in nearby)
                 {
-                    NameCluster cluster = clusters[clusterIndex];
+                    if (!options.AllowDifferentExtensions
+                        && !string.Equals(file.Extension, files[cluster.Representative].Extension, StringComparison.OrdinalIgnoreCase))
+                    {
+                        // the option says only the same container may pair up
+                        continue;
+                    }
+
                     double similarity = NameMatcher.SimilarityOfNormalized(normalized[index], normalized[cluster.Representative]);
                     if (similarity < ConfirmedNameFloor)
                     {
@@ -501,7 +521,7 @@ namespace DuplicateHunter.Services
                     }
 
                     bool lengthConfirmed = false;
-                    if (fileIsMusic && fileDurationKnown && !cluster.AnyUnknownDuration)
+                    if (fileIsMusic && fileDurationKnown && !cluster.AnyUnknownDuration && HasDuration(cluster))
                     {
                         double tolerance = options.DurationToleranceFor(TimeSpan.FromSeconds(Math.Max(cluster.MaxSeconds, fileSeconds)));
                         if (Math.Abs(fileSeconds - cluster.MinSeconds) > tolerance
@@ -555,22 +575,12 @@ namespace DuplicateHunter.Services
                     clusters.Add(fresh);
 
                     // only the cluster's first file is indexed: that is the copy a newcomer is measured against
-                    foreach (string token in tokens[index])
-                    {
-                        if (!postings.TryGetValue(token, out List<int>? list))
-                        {
-                            list = new List<int>();
-                            postings[token] = list;
-                        }
-                        if (list.Count < TokenPostingLimit)
-                        {
-                            list.Add(clusters.Count - 1);
-                        }
-                    }
+                    IndexCluster(postings, tokens[index], clusters.Count - 1);
                     continue;
                 }
 
                 bestCluster.Members.Add(index);
+                bestCluster.Newcomers++;
                 if (fileDurationKnown)
                 {
                     bestCluster.MinSeconds = Math.Min(bestCluster.MinSeconds, fileSeconds);
@@ -592,12 +602,29 @@ namespace DuplicateHunter.Services
 
             foreach (NameCluster cluster in clusters)
             {
-                if (cluster.Members.Count < 2)
+                if (cluster.AbsorbedInto != null)
                 {
+                    // its files are in the cluster that took it over
+                    continue;
+                }
+                if (cluster.Members.Count < 2 || cluster.Members.Count <= cluster.SeedCount)
+                {
+                    // nothing joined it: a byte-identical seed stays exactly the group it already was
                     continue;
                 }
 
-                ScannedFile representative = candidates[cluster.Representative];
+                ScannedFile representative = files[cluster.Representative];
+                bool grewFromExactCopies = cluster.SeededGroup != null;
+                if (cluster.SeededGroup != null)
+                {
+                    // the merged group replaces the byte-identical ones, it does not sit next to them
+                    result.Groups.Remove(cluster.SeededGroup);
+                }
+                foreach (DuplicateGroup swallowed in cluster.AbsorbedGroups)
+                {
+                    result.Groups.Remove(swallowed);
+                }
+
                 DuplicateGroup group = new DuplicateGroup(representative.FileName, DuplicateGroupKind.SimilarName)
                 {
                     SimilarityPercent = cluster.BestSimilarity * 100.0
@@ -606,7 +633,7 @@ namespace DuplicateHunter.Services
                 bool anyUnknownDuration = false;
                 foreach (int memberIndex in cluster.Members)
                 {
-                    ScannedFile member = candidates[memberIndex];
+                    ScannedFile member = files[memberIndex];
                     group.Files.Add(member);
                     alreadyGrouped.Add(member.FullPath);
                     if (member.IsMusic && member.Duration == null)
@@ -624,12 +651,208 @@ namespace DuplicateHunter.Services
                 {
                     note += ", play time unknown";
                 }
+                if (grewFromExactCopies)
+                {
+                    note = "identical copies + " + note;
+                }
                 if (cluster.Members.Count >= SimilarGroupLimit)
                 {
                     note += ", capped at " + SimilarGroupLimit + " files";
                 }
                 group.Note = note;
                 result.Groups.Add(group);
+            }
+        }
+
+        /// <summary>
+        /// Turns every byte-identical group into a starting cluster, so files that the byte pass already paired up
+        /// can still be joined by the files that only share the track's name.
+        /// </summary>
+        private static void SeedClustersFromExactGroups(
+            List<ScannedFile> files,
+            ScanResult result,
+            Dictionary<string, int> indexByPath,
+            string[][] tokens,
+            List<NameCluster> clusters,
+            Dictionary<string, List<int>> postings)
+        {
+            foreach (DuplicateGroup exact in result.Groups)
+            {
+                if (exact.Kind != DuplicateGroupKind.ExactContent || exact.Files.Count < 2)
+                {
+                    continue;
+                }
+
+                List<int> memberIndexes = new List<int>();
+                bool complete = true;
+                foreach (ScannedFile member in exact.Files)
+                {
+                    if (!indexByPath.TryGetValue(member.FullPath, out int memberIndex))
+                    {
+                        complete = false;
+                        break;
+                    }
+                    memberIndexes.Add(memberIndex);
+                }
+                if (!complete || memberIndexes.Count < 2)
+                {
+                    continue;
+                }
+
+                NameCluster seed = new NameCluster(memberIndexes[0]);
+                seed.SeededGroup = exact;
+                seed.SeedCount = memberIndexes.Count;
+                for (int position = 1; position < memberIndexes.Count; position++)
+                {
+                    seed.Members.Add(memberIndexes[position]);
+                }
+
+                foreach (int memberIndex in memberIndexes)
+                {
+                    ScannedFile member = files[memberIndex];
+                    if (!member.IsMusic)
+                    {
+                        continue;
+                    }
+                    member.EnsureMedia();
+                    if (member.Duration == null)
+                    {
+                        seed.AnyUnknownDuration = true;
+                        continue;
+                    }
+                    double seconds = member.Duration.Value.TotalSeconds;
+                    seed.MinSeconds = Math.Min(seed.MinSeconds, seconds);
+                    seed.MaxSeconds = Math.Max(seed.MaxSeconds, seconds);
+                }
+
+                clusters.Add(seed);
+                IndexCluster(postings, tokens[seed.Representative], clusters.Count - 1);
+            }
+        }
+
+        /// <summary>
+        /// Joins two byte-identical groups when they are the same track: the same rules as a newcomer joining,
+        /// applied in both directions, so nothing chains.
+        /// </summary>
+        private static void MergeSeedClusters(
+            List<NameCluster> clusters,
+            List<ScannedFile> files,
+            string[] normalized,
+            MatchOptions options,
+            double threshold,
+            double memberFloor)
+        {
+            foreach (NameCluster left in clusters)
+            {
+                if (left.SeededGroup == null || left.AbsorbedInto != null)
+                {
+                    continue;
+                }
+
+                foreach (NameCluster right in clusters)
+                {
+                    if (ReferenceEquals(left, right) || right.SeededGroup == null || right.AbsorbedInto != null)
+                    {
+                        continue;
+                    }
+                    if (left.Members.Count + right.Members.Count > SimilarGroupLimit)
+                    {
+                        continue;
+                    }
+                    if (!options.AllowDifferentExtensions
+                        && !string.Equals(files[left.Representative].Extension, files[right.Representative].Extension, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    double similarity = NameMatcher.SimilarityOfNormalized(normalized[left.Representative], normalized[right.Representative]);
+                    if (similarity < ConfirmedNameFloor)
+                    {
+                        continue;
+                    }
+
+                    bool durationConfirmed = false;
+                    if (HasDuration(left) && HasDuration(right))
+                    {
+                        double tolerance = options.DurationToleranceFor(TimeSpan.FromSeconds(Math.Max(left.MaxSeconds, right.MaxSeconds)));
+                        double span = Math.Max(left.MaxSeconds, right.MaxSeconds) - Math.Min(left.MinSeconds, right.MinSeconds);
+                        if (span > tolerance)
+                        {
+                            // the play time says these are different recordings
+                            continue;
+                        }
+                        durationConfirmed = true;
+                    }
+
+                    if (!(similarity >= threshold || (durationConfirmed && similarity >= RelaxedNameFloor)))
+                    {
+                        continue;
+                    }
+
+                    bool everyMemberAgrees = true;
+                    foreach (int member in right.Members)
+                    {
+                        if (NameMatcher.SimilarityOfNormalized(normalized[left.Representative], normalized[member]) < memberFloor)
+                        {
+                            everyMemberAgrees = false;
+                            break;
+                        }
+                    }
+                    if (everyMemberAgrees)
+                    {
+                        foreach (int member in left.Members)
+                        {
+                            if (NameMatcher.SimilarityOfNormalized(normalized[right.Representative], normalized[member]) < memberFloor)
+                            {
+                                everyMemberAgrees = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (!everyMemberAgrees)
+                    {
+                        continue;
+                    }
+
+                    foreach (int member in right.Members)
+                    {
+                        left.Members.Add(member);
+                    }
+                    if (HasDuration(right))
+                    {
+                        left.MinSeconds = Math.Min(left.MinSeconds, right.MinSeconds);
+                        left.MaxSeconds = Math.Max(left.MaxSeconds, right.MaxSeconds);
+                    }
+                    left.AnyUnknownDuration = left.AnyUnknownDuration || right.AnyUnknownDuration;
+                    left.AnyDurationConfirmed = left.AnyDurationConfirmed || right.AnyDurationConfirmed || durationConfirmed;
+                    left.AbsorbedGroups.Add(right.SeededGroup);
+                    right.AbsorbedInto = left;
+                    if (similarity > left.BestSimilarity)
+                    {
+                        left.BestSimilarity = similarity;
+                    }
+                }
+            }
+        }
+
+        private static bool HasDuration(NameCluster cluster)
+        {
+            return cluster.MinSeconds <= cluster.MaxSeconds;
+        }
+
+        private static void IndexCluster(Dictionary<string, List<int>> postings, string[] clusterTokens, int clusterIndex)
+        {
+            foreach (string token in clusterTokens)
+            {
+                if (!postings.TryGetValue(token, out List<int>? list))
+                {
+                    list = new List<int>();
+                    postings[token] = list;
+                }
+                if (list.Count < TokenPostingLimit)
+                {
+                    list.Add(clusterIndex);
+                }
             }
         }
 
@@ -729,6 +952,21 @@ namespace DuplicateHunter.Services
             public bool AnyDurationConfirmed { get; set; }
 
             public double BestSimilarity { get; set; }
+
+            /// <summary>How many files joined after the cluster was started; a seed that gained none is left alone.</summary>
+            public int Newcomers { get; set; }
+
+            /// <summary>Members that came from byte-identical groups; more than this means the cluster grew.</summary>
+            public int SeedCount { get; set; }
+
+            /// <summary>The byte-identical group this cluster grew out of, if any; it is replaced by the merged group.</summary>
+            public DuplicateGroup? SeededGroup { get; set; }
+
+            /// <summary>Byte-identical groups this cluster took over; they must not be shown twice.</summary>
+            public List<DuplicateGroup> AbsorbedGroups { get; } = new List<DuplicateGroup>();
+
+            /// <summary>Set on a seed that was taken over by another seed, so it is neither compared nor shown.</summary>
+            public NameCluster? AbsorbedInto { get; set; }
         }
 
     }
